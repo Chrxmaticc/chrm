@@ -10,6 +10,7 @@ Sub-cogs (``extended/``):
                   ``.setnick`` / ``.setbrand`` / ``.settagline`` / ``.cardcolor``
     nickname      ``.namerotator`` rotation loop
     responders    auto-replies, auto-reactions, ``.afk``
+    automation    ``.auto`` -- trigger/condition/action flows, autoreact built in
     aliases       rewrite ``.s`` into ``.snipe`` before dispatch
     custom_cmds   user-defined ``.addcmd`` triggers
     scheduler     delayed / repeating sends, incl. ``.alibi``
@@ -32,6 +33,7 @@ alphabetical load order produced (aliases, responders, custom_cmds).
 from discord.ext import commands
 
 from plugins.config.extended.aliases import AliasesMixin
+from plugins.config.extended.automation import AutomationMixin
 from plugins.config.extended.custom_cmds import CustomCommandsMixin
 from plugins.config.extended.customize import CustomizeMixin
 from plugins.config.extended.delay import DelayMixin
@@ -52,6 +54,7 @@ class Config(
     ProfileMixin,
     NicknameMixin,
     RespondersMixin,
+    AutomationMixin,
     AliasesMixin,
     CustomCommandsMixin,
     CustomizeMixin,
@@ -75,16 +78,21 @@ class Config(
         self.rotate_profile.start()
         # scheduler
         self.check_schedules.start()
+        # automation
+        self.setup_automation()
+        self.check_automation.start()
 
     async def on_message(self, message):
         await self.on_message_aliases(message)
         await self.on_message_responders(message)
+        await self.on_message_automation(message)
         await self.on_message_customs(message)
         await self.on_message_toolkit(message)
 
     def cog_unload(self):
         self.cog_unload_profile()
         self.cog_unload_scheduler()
+        self.cog_unload_automation()
 
 
 async def setup(bot):
