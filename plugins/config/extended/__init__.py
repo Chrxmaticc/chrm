@@ -7,6 +7,7 @@ __all__ = [
     "profile",
     "nickname",
     "responders",
+    "automation",
     "aliases",
     "custom_cmds",
     "customize",
