@@ -19,6 +19,9 @@ skipped too: the copy starts with no members to attach them to.
 ``.clone <server>`` only prints a plan. Adding ``--go`` creates the server, which
 is why it is opt-in rather than the default.
 
+``--channels`` narrows the copy to channels and categories only: roles, role
+permissions, server settings and emojis are left exactly as they are.
+
 ``--here`` skips the new server: it rebuilds the server the command was used in.
 Channels are replaced, while roles are reused by name so the members who already
 have them keep them; ``--prune`` also deletes roles the source does not have.
@@ -176,7 +179,7 @@ class CloneMixin:
             print(f"[CLONE] fetch_channels failed: {exc}")
         return target, channels
 
-    async def _clear(self, target, channels) -> int:
+    async def _clear(self, target, channels, drop_roles: bool = True) -> int:
         """Delete whatever the create endpoint seeded so the copy is exact.
 
         Creating a guild hands back a starter layout (and the library asks
@@ -196,7 +199,7 @@ class CloneMixin:
                 removed += 1
             except Exception as exc:  # noqa: BLE001
                 print(f"[CLONE] clearing category {getattr(channel, 'name', '?')!r} failed: {exc}")
-        for role in list(getattr(target, "roles", []) or []):
+        for role in list(getattr(target, "roles", []) or []) if drop_roles else []:
             if role.is_default() or getattr(role, "managed", False):
                 continue
             try:
@@ -290,6 +293,7 @@ class CloneMixin:
         flags = {token.lower() for token in options.split()}
         in_place = "--here" in flags
         prune = "--prune" in flags
+        channels_only = "--channels" in flags
         here = getattr(ctx, "guild", None)
 
         if source.lower() in {"here", "this", "current"}:
@@ -302,9 +306,10 @@ class CloneMixin:
         if not source:
             lines = [
                 "### clone",
-                "usage: `.clone <server id | name> [--go] [--here] [--emojis] [--name <name>]`",
+                "usage: `.clone <server id | name> [--go] [--here] [--emojis] [--channels] [--name <name>]`",
                 "-# copies roles, categories, channels, overwrites and settings; never messages",
                 "-# `--here` rebuilds the server you are in instead of creating a new one",
+                "-# `--channels` copies only channels and categories, leaving roles and settings alone",
             ]
             if guilds:
                 lines.append("-# servers you are in:")
@@ -332,7 +337,7 @@ class CloneMixin:
         emojis = list(getattr(origin, "emojis", []) or [])
         name = flag(options, "--name") or f"{origin.name} (clone)"
         go = "--go" in flags
-        copy_emojis = "--emojis" in flags
+        copy_emojis = "--emojis" in flags and not channels_only
         capped = len(channels) > MAX_CHANNELS
 
         lines = [
@@ -358,13 +363,22 @@ class CloneMixin:
                 f"-# replaces **{len(live_channels)}** channels and their messages · "
                 f"**{len(live_roles) - len(extras)}** roles match by name and are kept"
             )
-            if extras:
+            if extras and not channels_only:
                 lines.append(
                     f"-# **{len(extras)}** roles are not in the source: "
                     + ("`--prune` deletes them" if prune else "they are kept")
                 )
         else:
             lines.append(f"-# new server name: **{clip(name, 80)}**")
+        if channels_only:
+            lines.append(
+                "-# `--channels` — only channels and categories; roles, role "
+                "permissions, settings and emojis are left alone"
+            )
+            if prune:
+                lines.append("-# `--prune` is ignored with `--channels`")
+            if "--emojis" in flags:
+                lines.append("-# `--emojis` is ignored with `--channels`")
         if capped:
             lines.append(f"-# only the first **{MAX_CHANNELS}** channels would be created")
         if not go:
@@ -372,10 +386,12 @@ class CloneMixin:
             lines.append("-# `--emojis` copies emoji art too, `--name <text>` renames the copy")
             if in_place:
                 lines.append("-# deleted channels and their messages cannot be recovered")
-            if flags and not flags & {"--go", "--emojis", "--name", "--here", "--prune"}:
+            if flags and not flags & {
+                "--go", "--emojis", "--name", "--here", "--prune", "--channels"
+            }:
                 lines.append(
                     f"-# saw `{clip(options, 60)}` but only `--go`, `--emojis`, `--name`, "
-                    "`--here` and `--prune` are used"
+                    "`--here`, `--prune` and `--channels` are used"
                 )
             return await ctx.send("\n".join(lines))
 
@@ -411,11 +427,14 @@ class CloneMixin:
             keep = None
             failures = []
 
-        await self._progress(status, "-# building — server settings…")
-        copied_settings = await self._settings(origin, target)
+        if channels_only:
+            copied_settings = 0
+        else:
+            await self._progress(status, "-# building — server settings…")
+            copied_settings = await self._settings(origin, target)
 
         default_role = getattr(target, "default_role", None)
-        if default_role is not None:
+        if default_role is not None and not channels_only:
             try:
                 await default_role.edit(permissions=origin.default_role.permissions)
             except Exception as exc:  # noqa: BLE001
@@ -424,18 +443,35 @@ class CloneMixin:
         if in_place:
             cleared = await self._wipe_channels(target, keep)
         else:
-            cleared = await self._clear(target, seeded)
+            cleared = await self._clear(target, seeded, drop_roles=not channels_only)
         await self._progress(status, f"-# building — roles… (#{cleared} items removed)")
 
         # Discord drops every new role at the bottom of the hierarchy, so the
         # highest role has to go in first for the stack to come out the right
         # way up. Positions are then asserted in one bulk call.
-        existing_roles = self._role_index(target) if in_place else {}
+        existing_roles = {} if channels_only else (self._role_index(target) if in_place else {})
         role_map = {}
         made_roles = []
         reused_roles = 0
         created_roles = 0
-        for role in sorted(roles, key=lambda item: item.position, reverse=True):
+        skipped_roles = 0
+        pending_roles = roles
+        if channels_only:
+            # a read-only name map so channel overwrites still land on the right
+            # roles; no role is created, edited, reordered, pruned or deleted
+            known = {}
+            for role in getattr(target, "roles", []) or []:
+                if role.is_default():
+                    continue
+                known.setdefault(role.name.casefold(), role)
+            for role in roles:
+                found = known.get(role.name.casefold())
+                if found is not None:
+                    role_map[role.id] = found
+            reused_roles = len(role_map)
+            skipped_roles = len(roles) - reused_roles
+            pending_roles = []
+        for role in sorted(pending_roles, key=lambda item: item.position, reverse=True):
             try:
                 reused = existing_roles.pop(role.name.casefold(), None)
                 if reused is not None:
@@ -588,7 +624,7 @@ class CloneMixin:
 
         system = channel_map.get(getattr(origin, "system_channel_id", None))
         afk = channel_map.get(getattr(origin, "afk_channel_id", None))
-        if system is not None or afk is not None:
+        if (system is not None or afk is not None) and not channels_only:
             routing = {}
             if system is not None:
                 routing["system_channel"] = system
@@ -655,6 +691,11 @@ class CloneMixin:
                 f"channels **{made}**" + (f" · emojis **{copied_emojis}**" if copy_emojis else ""),
                 f"-# id `{target.id}` · settings **{copied_settings}** · messages are never copied",
             ]
+        if channels_only:
+            note = "-# `--channels` — roles, settings and emojis were not touched"
+            if skipped_roles:
+                note += f" · **{skipped_roles}** role overwrites skipped"
+            summary.append(note)
         if capped:
             summary.append(f"-# capped at **{MAX_CHANNELS}** channels; the rest were not created")
         if failures:
