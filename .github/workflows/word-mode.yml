@@ -1,0 +1,36 @@
+name: word-mode
+on:
+  push:
+    paths:
+      - .github/workflows/word-mode.yml
+permissions:
+  contents: write
+jobs:
+  patch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("plugins/config/extended/automation/plugin.py")
+          text = path.read_text()
+          if '"word"' in text:
+              raise SystemExit(0)
+          old_modes = 'MATCH_MODES = ("contains", "exact", "starts", "ends", "regex")'
+          new_modes = 'MATCH_MODES = ("contains", "exact", "starts", "ends", "regex", "word")'
+          old_regex = '        if mode == "regex":\n'
+          new_regex = (
+              '        if mode == "word":\n'
+              '            pattern = rf"(?<!\w){re.escape(keyword.strip())}(?!\w)"\n'
+              '            return re.search(pattern, content, re.IGNORECASE) is not None\n'
+              '        if mode == "regex":\n'
+          )
+          assert text.count(old_modes) == 1 and text.count(old_regex) == 1
+          text = text.replace(old_modes, new_modes, 1).replace(old_regex, new_regex, 1)
+          path.write_text(text)
+          PY
+          git config user.name "chrm"
+          git config user.email "bot@users.noreply.github.com"
+          git commit -am "feat(automation): word-boundary match mode" && git push
