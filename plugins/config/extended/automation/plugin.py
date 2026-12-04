@@ -71,7 +71,7 @@ TRIGGER_TYPES = (
     "roleadd", "roleremove", "every", "daily", "weekly",
 )
 SCHEDULED_TYPES = ("every", "daily", "weekly")
-MATCH_MODES = ("contains", "exact", "starts", "ends", "regex")
+MATCH_MODES = ("contains", "exact", "starts", "ends", "regex", "word")
 ROLE_KINDS = ("add", "remove", "toggle")
 
 DAY_NAMES = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
@@ -386,6 +386,9 @@ def trigger_matches(trigger, ctx) -> bool:
             return content.lower().startswith(keyword.lower())
         if mode == "ends":
             return content.lower().endswith(keyword.lower())
+        if mode == "word":
+            pattern = rf"(?<!\w){re.escape(keyword.strip())}(?!\w)"
+            return re.search(pattern, content, re.IGNORECASE) is not None
         if mode == "regex":
             try:
                 return re.search(keyword, content, re.IGNORECASE) is not None
