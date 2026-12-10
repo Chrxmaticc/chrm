@@ -64,21 +64,21 @@ class ApplyMixin:
         query = parts[0] or raw.strip()
         fields, percent, eta, problem = apply_progress(parts[1:4])
         if problem:
-            return await msg.edit(content=f"{error} {problem}.")
+            return await self._say(msg, f"{error} {problem}.")
 
         details = fields[0] if len(fields) > 0 and fields[0] else None
         state = fields[1] if len(fields) > 1 and fields[1] else None
 
         # The first use downloads 13 MB: say so, or the command looks dead.
         if not self.games_cache:
-            await msg.edit(content=f"{loading} downloading the game list (first use, 13 MB)...")
+            await self._say(msg, f"{loading} downloading the game list (first use, 13 MB)...")
         try:
             games = await self.get_games()
         except Exception as exc:  # noqa: BLE001 - show which source failed
-            return await msg.edit(content=f"{error} game database download failed: `{exc}`")
+            return await self._say(msg, f"{error} game database download failed: `{exc}`")
 
         if not games:
-            return await msg.edit(content=f"{error} the game database came back empty.")
+            return await self._say(msg, f"{error} the game database came back empty.")
 
         if query.lower() in RANDOM_WORDS:
             game = random.choice(games)
@@ -120,7 +120,7 @@ class ApplyMixin:
                 timestamps=stamps,
             ))
         except Exception as exc:  # noqa: BLE001 - the user must see why nothing showed
-            return await msg.edit(content=f"{error} presence was refused: `{type(exc).__name__}: {exc}`")
+            return await self._say(msg, f"{error} presence was refused: `{type(exc).__name__}: {exc}`")
 
         note = "" if icon else " *(no icon found)*"
         if not game:
@@ -128,4 +128,5 @@ class ApplyMixin:
         extra = f" · {progress_bar(percent)}" if percent is not None else ""
         if percent is not None and eta:
             extra += f" (ends in {short_duration(eta)})"
-        await msg.edit(content=f"{success} now fake {type_label}: **{name}**{note}{extra}")
+        await self._say(msg, f"{success} now fake {type_label}: **{name}**{note}{extra}")
+        return raw  # the command saves this, so a reconnect brings the game back

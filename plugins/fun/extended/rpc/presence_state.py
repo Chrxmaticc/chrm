@@ -24,7 +24,9 @@ class PresenceStateMixin:
 
     async def _remember_presence(self, raw, status=None):
         saved = {"raw": raw, "status": status}
-        self.bot.config.data.setdefault("features", {})["presence"] = saved
+        features = self.bot.config.data.setdefault("features", {})
+        features.pop("fakeplay", None)  # one presence comes back: the newest one
+        features["presence"] = saved
         await api.save_feature(self.bot, "presence", saved, tag="PRESENCE")
 
     async def _forget_presence(self):

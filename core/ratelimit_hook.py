@@ -8,11 +8,14 @@ because ``autoreact`` can make more reactions than messages.
 Every bot in this process has its own budget, found by the ``self_id`` on the
 object's connection state, so hosting many accounts does not mix them up.
 """
+from collections import deque
+
 import discord
 
 from core.ratelimit import Guard, Refused
 
 _BOTS = {}
+_SENT = {}
 _ORIGINAL_SEND = discord.abc.Messageable.send
 _ORIGINAL_REACT = discord.Message.add_reaction
 _PATCHED = False
@@ -46,14 +49,30 @@ def _notice(bot):
     )
 
 
+def _remember(bot, message):
+    """Keep the ids this client sent, so a menu never reads its own reply."""
+    message_id = getattr(message, "id", 0)
+    if not message_id:
+        return
+    ids = _SENT.setdefault(getattr(bot, "user_id", 0), deque(maxlen=300))
+    ids.append(message_id)
+
+
+def was_sent_by_bot(bot, message_id):
+    """Whether this message id came from this client, not from a person."""
+    return bool(message_id) and message_id in _SENT.get(getattr(bot, "user_id", 0), ())
+
+
 async def _send(self, *args, **kwargs):
     bot = _bot_for(self)
     if bot is not None and not _allowed(bot):
         note = _notice(bot)
         if note:
-            await _ORIGINAL_SEND(self, note)
+            _remember(bot, await _ORIGINAL_SEND(self, note))
         return Refused()
-    return await _ORIGINAL_SEND(self, *args, **kwargs)
+    sent = await _ORIGINAL_SEND(self, *args, **kwargs)
+    _remember(bot, sent)
+    return sent
 
 
 async def _react(self, emoji, *args, **kwargs):
