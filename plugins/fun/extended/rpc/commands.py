@@ -54,6 +54,15 @@ class RpcCommandMixin:
         large = format_image_url(large_img) if large_img else None
         small = format_image_url(options.get("small") or options.get("icon")) or None
 
+        # A bare file name is not art: no client can fetch it, so say so instead
+        # of sending an asset key that draws nothing.
+        for value in (large, small):
+            if value and not value.startswith(("http://", "https://", "mp:", "spotify:", "twitch:", "youtube:")):
+                return await ctx.send(
+                    f"{self.bot.config.get_emoji('error')} `{value}` is a file name, not a link, "
+                    "so nothing can draw it. use an image link (`https://...`) or `spotify:<hash>`."
+                )
+
         # With an application id, send every URL through the media proxy: mp:external/...
         # is the one form the docs say a plain gateway presence can use. Without one, the
         # library still rewrites CDN links into mp:avatars/... (fetchable, but not the
