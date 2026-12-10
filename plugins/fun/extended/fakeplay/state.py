@@ -7,6 +7,9 @@ seconds after ready -- the same way ``.presence`` does.
 An account shows one presence, so the two saves would fight. Setting a fake game
 therefore drops a saved ``.presence``, and ``.presence`` drops this one: whatever
 you set last is the one that comes back.
+
+A failed save only prints: the game is already showing, and a dashboard hiccup
+must not turn ``.fakeplay`` into an error.
 """
 import asyncio
 
@@ -21,19 +24,35 @@ RESTORE_DELAY = 6.0
 class FakePlayStateMixin:
     """Owns ``features.fakeplay`` and the restore-on-ready hook."""
 
+    def _features(self):
+        """The saved features dict, or ``None`` if the config cannot hold one."""
+        data = getattr(getattr(self.bot, "config", None), "data", None)
+        return data.setdefault("features", {}) if isinstance(data, dict) else None
+
     def _saved_fakeplay(self):
-        saved = (self.bot.config.data.get("features") or {}).get("fakeplay")
+        saved = (self._features() or {}).get("fakeplay")
         return saved if isinstance(saved, dict) else {}
 
     async def _remember_fakeplay(self, raw):
-        features = self.bot.config.data.setdefault("features", {})
+        features = self._features()
+        if features is None:
+            return
         features.pop("presence", None)  # one presence comes back: the newest one
         features["fakeplay"] = {"raw": raw}
-        await api.save_feature(self.bot, "fakeplay", {"raw": raw}, tag="FAKEPLAY")
+        try:
+            await api.save_feature(self.bot, "fakeplay", {"raw": raw}, tag="FAKEPLAY")
+        except Exception as e:  # noqa: BLE001 - the game is already showing
+            print(f"[FAKEPLAY] could not save the game: {e}")
 
     async def _forget_fakeplay(self):
-        self.bot.config.data.setdefault("features", {}).pop("fakeplay", None)
-        await api.save_feature(self.bot, "fakeplay", None, tag="FAKEPLAY")
+        features = self._features()
+        if features is None:
+            return
+        features.pop("fakeplay", None)
+        try:
+            await api.save_feature(self.bot, "fakeplay", None, tag="FAKEPLAY")
+        except Exception as e:  # noqa: BLE001 - the presence is already cleared
+            print(f"[FAKEPLAY] could not clear the save: {e}")
 
     @commands.Cog.listener()
     async def on_ready(self):
