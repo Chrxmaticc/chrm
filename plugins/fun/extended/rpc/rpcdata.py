@@ -1,10 +1,30 @@
-"""Pieces around the builder: timestamps, units and application asset keys."""
+"""Pieces around the builder: types, statuses, units and asset keys."""
 from datetime import datetime, timedelta, timezone
 
+import discord
 from discord.http import Route
 
 #: image ids a client can already resolve (a raw url is not one of them)
 PREFIXED = ("mp:", "spotify:", "twitch:", "youtube:")
+
+#: mode names from the JS config
+TYPES = {
+    "playing": discord.ActivityType.playing,
+    "listening": discord.ActivityType.listening,
+    "watching": discord.ActivityType.watching,
+    "competing": discord.ActivityType.competing,
+    "streaming": discord.ActivityType.streaming,
+    "custom": discord.ActivityType.custom,
+}
+
+#: status word -> status; "offline" is what people mean by invisible
+STATUSES = {
+    "online": discord.Status.online,
+    "idle": discord.Status.idle,
+    "dnd": discord.Status.dnd,
+    "invisible": discord.Status.invisible,
+    "offline": discord.Status.invisible,
+}
 
 
 def parse_amount(text):
