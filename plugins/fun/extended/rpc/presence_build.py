@@ -4,7 +4,7 @@ from datetime import timedelta
 import discord
 
 from .helpers import parse_duration
-from .presence_fields import USAGE, buttons_from, resolve_art, split_fields
+from .presence_fields import USAGE, art_error, buttons_from, resolve_art, split_fields
 from .presence_spotify import spotify_activity
 from .rpcdata import application_assets, moment
 from .rpcgen import STATUSES, TYPES, Rpc
@@ -58,6 +58,10 @@ async def build(bot, raw):
     catalog = await application_assets(bot, rpc.application_id)
     large = options.get("large") or fields[2]
     small = options.get("small") or fields[3]
+    for value in (large, small):
+        problem = art_error(value, rpc.application_id, catalog)
+        if problem:  # say why it will not show, instead of sending a dead key
+            return None, None, f"{error} {problem}"
     rpc.setAssetsLargeImage(await resolve_art(bot, large, rpc.application_id, catalog))
     rpc.setAssetsSmallImage(await resolve_art(bot, small, rpc.application_id, catalog))
     rpc.setAssetsLargeText(options.get("largetext") or options.get("large_text"))
