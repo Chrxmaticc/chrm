@@ -37,8 +37,11 @@ def split_fields(raw):
         if re.search(r"(?:^|\s)elapsed(?=\s|$)", kept, re.I):
             options["elapsed"] = "1"  # a bare `elapsed`, like .rpc takes
             kept = re.sub(r"(?:^|\s)elapsed(?=\s|$)", " ", kept, flags=re.I).strip()
-        if kept:
-            parts.append(kept)
+        # A blank `|` line keeps its slot, so "name |  | Day 3" still means
+        # details empty and state "Day 3". Trailing blanks are dropped.
+        parts.append(kept)
+    while parts and not parts[-1]:
+        parts.pop()
     return parts, options
 
 
