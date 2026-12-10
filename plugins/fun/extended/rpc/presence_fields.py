@@ -59,6 +59,28 @@ def buttons_from(options):
     return found
 
 
+def art_error(value, app_id, catalog):
+    """Why an art field cannot draw, or "" when it can.
+
+    A client draws a link, an ``mp:``/``spotify:`` id, or an art key that exists in
+    the application. A bare file name is none of those: it used to be sent as an
+    asset key, and an asset key that does not exist draws nothing at all.
+    """
+    text = (value or "").strip()
+    if not text or text.startswith(PREFIXED) or text.startswith(("http://", "https://")):
+        return ""
+    if text.lower() in catalog:
+        return ""
+    if not app_id:
+        return (
+            f"`{text}` is a file name, not a link, so nothing can draw it. use an image "
+            "link (`https://...`) or `app=<id>` with an art key"
+        )
+    if not catalog:
+        return ""  # the app's asset list did not load, so a key cannot be checked
+    return f"`{text}` is not an art key of app {app_id}. see Rich Presence -> Art Assets there."
+
+
 async def resolve_art(bot, value, app_id, catalog):
     """One image field -> something a client can draw (key, mp: id or url)."""
     value = format_image_url(value)
