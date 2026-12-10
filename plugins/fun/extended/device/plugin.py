@@ -34,12 +34,30 @@ class DeviceMixin:
     """Commands for this sub-cog; assembled into the package cog."""
     @commands.command()
     async def device(self, ctx, platform: str):
-        """spoofs the client icon others see. usage: .device vr / .device mobile"""
+        """spoofs the client icon others see. usage: .device vr / .device mobile
+
+        ``.device reset`` wipes the spoof and reconnects as the normal web client.
+        """
         platform = platform.strip().lower()
 
         error = self.bot.config.get_emoji("error")
         success = self.bot.config.get_emoji("success")
         loading = self.bot.config.get_emoji("loading")
+
+        # A real wipe: the spoof is only a saved setting, so clearing it makes the
+        # next login send the library's own Chrome-on-Windows properties again.
+        if platform in ("reset", "off", "default", "clear", "none", "wipe"):
+            if not await api.save_settings(self.bot, device_platform=""):
+                return await ctx.send(
+                    f"{error} could not clear the device setting -- the dashboard "
+                    "refused the write, so nothing changed. try again in a moment."
+                )
+            await ctx.send(
+                f"{success} device spoof wiped. reconnecting as the normal web client "
+                "(Chrome on Windows), the same properties any browser login sends."
+            )
+            print(f"[DEVICE] {self.bot.user_id} -> spoof cleared")
+            return await self.bot.close()
 
         if platform not in DEVICE_PROPERTIES:
             options = ", ".join(sorted(DEVICE_PROPERTIES))
