@@ -28,9 +28,30 @@ def _allowed(bot):
     return bot.action_guard.allow(settings, getattr(bot, "guard_command", ""))
 
 
+def _notice(bot):
+    """One visible line when a command is stopped, so silence never happens.
+
+    A refused send returns a stand-in, and a command that only sends then looks
+    like it did nothing at all. This answers once per command, through the
+    unpatched send, so the notice itself can never be blocked.
+    """
+    command = getattr(bot, "guard_command", "")
+    if not command or getattr(bot, "guard_notified", True):
+        return ""
+    bot.guard_notified = True
+    limit = getattr(getattr(bot, "action_guard", None), "limit", 0)
+    return (
+        f"the guard stopped `{command}`: **{limit}** actions in a minute is the limit "
+        f"and this minute is full. `.ratelimit off` unlocks it."
+    )
+
+
 async def _send(self, *args, **kwargs):
     bot = _bot_for(self)
     if bot is not None and not _allowed(bot):
+        note = _notice(bot)
+        if note:
+            await _ORIGINAL_SEND(self, note)
         return Refused()
     return await _ORIGINAL_SEND(self, *args, **kwargs)
 
@@ -47,6 +68,7 @@ def install(bot):
     global _PATCHED
     bot.action_guard = Guard().configure((bot.config.data or {}).get("settings"))
     bot.guard_command = ""
+    bot.guard_notified = True
     _BOTS[bot.user_id] = bot
     if not _PATCHED:
         discord.abc.Messageable.send = _send
@@ -65,6 +87,7 @@ def _wrap_invoke(bot):
     async def invoke(ctx):
         command = getattr(ctx, "command", None)
         bot.guard_command = getattr(command, "name", "") or ""
+        bot.guard_notified = False
         try:
             return await original(ctx)
         finally:
