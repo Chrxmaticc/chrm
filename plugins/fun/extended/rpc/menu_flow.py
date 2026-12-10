@@ -3,6 +3,10 @@
 ``collect`` asks, gets answers, and returns the exact string ``.presence`` takes,
 so the menu and the command share one builder. ``Closed`` means the user stopped:
 cancelled, timed out, or typed a type that does not exist.
+
+The kinds do not ask the same number of questions -- ``custom`` has no second
+line, ``streaming`` adds the link -- so :func:`total_steps` gives the real total
+and the banner's ``step/total`` always agrees with itself.
 """
 TYPE_WORDS = {
     "play": "playing", "playing": "playing", "game": "playing", "gaming": "playing",
@@ -13,13 +17,25 @@ TYPE_WORDS = {
     "custom": "custom", "text": "custom", "status": "custom",
     "spotify": "spotify", "song": "spotify",
 }
+KINDS = "playing · listening · watching · streaming · competing · custom · spotify"
 SKIP = {"skip", "-", "none", "no", "nothing"}
 CANCEL = {"cancel", "stop", "quit", "exit", "x"}
+
+#: type, name, two lines, image, duration, buttons, status
 STEPS = 8
 
 
 class Closed(Exception):
     """The menu ended before a presence was built."""
+
+
+def total_steps(kind):
+    """How many questions this kind asks, so the counter can never say 9/8."""
+    if kind == "custom":
+        return 6  # the lines and the link are skipped
+    if kind == "streaming":
+        return STEPS + 1  # the stream link
+    return STEPS
 
 
 def _text(answer, required=False):
@@ -36,39 +52,47 @@ def _text(answer, required=False):
 
 async def collect(ask):
     """Ask the questions, in order, and return the ``.presence`` argument line."""
-    kind = TYPE_WORDS.get(_text(await ask(
-        1, "**activity type?**",
-        "playing · listening · watching · streaming · competing · custom · spotify",
-    ), required=True).lower())
+    answer = _text(await ask(1, 0, "**activity type?**", KINDS), required=True)
+    kind = TYPE_WORDS.get(answer.lower())
     if not kind:
         raise Closed("that is not an activity type. run `.rpcmenu` again.")
 
-    name = _text(await ask(2, "**name?** (custom: the status text)", "any text"), required=True)
+    total = total_steps(kind)
+    step = 2
+    name = _text(await ask(step, total, "**name?** (custom: the status text)", "any text"), required=True)
     details = state = url = ""
     if kind == "spotify":
-        details = _text(await ask(3, "**artist?**", "any text"))
-        state = _text(await ask(4, "**album?**", "any text"))
+        step += 1
+        details = _text(await ask(step, total, "**artist?**", "any text"))
+        step += 1
+        state = _text(await ask(step, total, "**album?**", "any text"))
     elif kind != "custom":
-        details = _text(await ask(3, "**first line?**", "`skip` for none"))
-        state = _text(await ask(4, "**second line?**", "`skip` for none"))
+        step += 1
+        details = _text(await ask(step, total, "**first line?**", "`skip` for none"))
+        step += 1
+        state = _text(await ask(step, total, "**second line?**", "`skip` for none"))
 
     if kind == "streaming":
-        url = _text(await ask(5, "**stream link?**", "https://twitch.tv/you"), required=True)
+        step += 1
+        url = _text(await ask(step, total, "**stream link?**", "https://twitch.tv/you"), required=True)
         if not url.startswith("http"):
             raise Closed("streaming needs a link that starts with http.")
 
-    step = 6 if kind == "streaming" else 5
-    image = _text(await ask(step, "**image?**", "`skip` · a link · `spotify:<hash>` · `app:<id>:<key>`"))
+    step += 1
+    image = _text(await ask(step, total, "**image?**", "`skip` · a link · `spotify:<hash>` · `app:<id>:<key>`"))
     app = ""
     if image.lower().startswith("app:"):
         _, _, rest = image.partition(":")
         app, _, image = rest.partition(":")
 
     step += 1
-    duration = _text(await ask(step, "**duration?**", "`3:45` draws a bar, `elapsed` counts up, `skip`"))
+    duration = _text(await ask(step, total, "**duration?**", "`3:45` draws a bar, `elapsed` counts up, `skip`"))
     step += 1
-    buttons = _text(await ask(step, "**buttons?**", "`label>url`, two with a comma, `skip`"))
-    status = _text(await ask(max(step + 1, STEPS), "**status?**", "online · idle · dnd · invisible · `skip`"))
+    buttons = _text(await ask(step, total, "**buttons?**", "`label>url`, two with a comma, `skip`"))
+    step += 1
+    status = _text(await ask(step, total, "**status?**", "online · idle · dnd · invisible · `skip`"))
+    if step != total:  # a drifted count would show a wrong counter again
+        raise Closed(f"the menu counted {step} steps but promised {total}. run `.rpcmenu` again.")
 
     fields = [name, details, state, image]
     options = []
