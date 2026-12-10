@@ -158,6 +158,8 @@ CATEGORIES = {
         ("farmtime [games] [hours_each]", "credit game time / variety telemetry"),
         ("device <platform>", "ios, android, windows, xbox"),
         ("pinterest <query> | board <user>/<board> | user <name>", "pins, boards, profiles"),
+        ("presence <type> <name> | <details> | <state> | <img>", "every presence field, saved"),
+        ("presencestatus online|idle|dnd|invisible / presenceoff", "status only, or clear + forget"),
         ("testrpc", "presence sanity check"),
         ("wordle / guess / wordleend / wordlestats", "five letters, six guesses, streaks"),
         ("lobby wordle [secs] [@who] / join / start / party / gw <word>", "reaction lobby, multiplayer wordle"),
