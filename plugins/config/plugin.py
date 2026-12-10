@@ -4,6 +4,7 @@ Sub-cogs (``extended/``):
 
     prefixes      ``.prefixes`` / ``.addprefix`` / ``.removeprefix`` / ``.resetprefix``
     delay         ``.toggledelay`` -- the ``human_delay`` range ``main.py`` applies
+    ratelimit     ``.ratelimit`` -- hard cap on actions per minute, default on
     owner         ``.restart`` / ``.reload`` / ``.sysinfo`` (hardcoded ``OWNER_ID``)
     profile       ``.setavatar`` / ``.setbanner`` / ``.setname`` + rotation loop
     customize     ``.setbio`` / ``.setaccent`` / ``.setstatus`` / ``.setactivity`` /
@@ -32,6 +33,7 @@ alphabetical load order produced (aliases, responders, custom_cmds).
 """
 from discord.ext import commands
 
+from core.ratelimit_hook import install as install_rate_guard
 from plugins.config.extended.aliases import AliasesMixin
 from plugins.config.extended.automation import AutomationMixin
 from plugins.config.extended.custom_cmds import CustomCommandsMixin
@@ -42,6 +44,7 @@ from plugins.config.extended.owner import OwnerMixin
 from plugins.config.extended.prefs import PrefsMixin
 from plugins.config.extended.prefixes import PrefixMixin
 from plugins.config.extended.profile import ProfileMixin
+from plugins.config.extended.ratelimit import RateLimitMixin
 from plugins.config.extended.responders import RespondersMixin
 from plugins.config.extended.scheduler import SchedulerMixin
 from plugins.config.extended.toolkit import ToolkitMixin
@@ -50,6 +53,7 @@ from plugins.config.extended.toolkit import ToolkitMixin
 class Config(
     PrefixMixin,
     DelayMixin,
+    RateLimitMixin,
     OwnerMixin,
     ProfileMixin,
     NicknameMixin,
@@ -65,6 +69,8 @@ class Config(
 ):
     def __init__(self, bot):
         self.bot = bot
+        # the send guard must exist before any sub-cog can send
+        install_rate_guard(bot)
         # nickname
         self.nick_task = None
         # aliases
