@@ -1,4 +1,4 @@
-"""rpc: plugin.py holds the commands, presence*.py the full presence surface."""
+"""rpc: plugin.py assembles the commands, presence*.py the full presence surface."""
 from .plugin import RPCMixin as _RPCMixin
 from .menu import RPCMenuMixin
 from .presence import PresenceMixin

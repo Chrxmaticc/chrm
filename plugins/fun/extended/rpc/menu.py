@@ -1,9 +1,9 @@
 """``.rpcmenu`` -- the rpc builder as a conversation, because buttons do not draw.
 
-The old menu posted raw components with a user token, and on a user account those
-draw nothing or answer "This interaction failed", so the menu was unusable. This
-asks one question per message and reads the answer from the same channel: say
-``stream`` and the next question is the stream link.
+A user account cannot receive component interactions, so the old button menu
+drew nothing or answered "This interaction failed". This asks one question per
+message and reads the answer from the same channel: say ``stream`` and the next
+question is the stream link.
 
 Every answer becomes the same argument line ``.presence`` takes, so the result is
 saved in ``features.presence`` and comes back after a reconnect. Question order
@@ -13,17 +13,22 @@ import asyncio
 
 from discord.ext import commands
 
-from .menu_flow import STEPS, Closed, collect
+from .menu_flow import Closed, collect
 from .presence_build import build
 from .rpcgen import STATUSES
 
 
 class RPCMenuMixin:
-    """The text wizard; it shadows the button menu still in plugin.py."""
+    """The text wizard behind ``.rpcmenu``."""
 
-    async def _ask(self, ctx, step, question, hint=""):
-        """Send one question and wait for this user's next message here."""
-        text = f"### rpc menu · {step}/{STEPS}\n{question}"
+    async def _ask(self, ctx, step, total, question, hint=""):
+        """Send one question and wait for this user's next message here.
+
+        ``total`` is 0 while it is not known yet -- the first answer decides how
+        many questions there are -- so the banner has no fraction until then.
+        """
+        header = f"### rpc menu · {step}/{total}" if total else "### rpc menu"
+        text = f"{header}\n{question}"
         if hint:
             text += f"\n*{hint}*"
         await ctx.send(text)
