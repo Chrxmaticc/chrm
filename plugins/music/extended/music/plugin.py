@@ -1,0 +1,379 @@
+"""The music commands: search, queue, skip, loop, volume.
+
+The node plays one track at a time and tells us when it ends (``TrackEndEvent``);
+:meth:`~.lavalink.Player._on_track_end` is the only place that pulls the next one,
+so a queue keeps going without a listener here.
+
+Every send goes through ``ctx.approve`` / ``ctx.warn`` / ``ctx.send``, so the
+action guard in ``core/ratelimit_hook.py`` counts music traffic like any other.
+"""
+from __future__ import annotations
+
+import asyncio
+from functools import partial
+
+import discord
+from discord.ext import commands
+
+from core import api
+
+from . import node as nodes
+from .lavalink import Playlist, Player
+
+#: above 150% the node clips; discord itself allows 0-200
+MAX_VOLUME = 150
+#: tracks per ``.queue`` page
+PAGE_SIZE = 10
+#: characters for the seek bar in ``.np``
+BAR_WIDTH = 12
+
+
+# ---------------------------------------------------------------- formatting
+def mmss(milliseconds) -> str:
+    """``234000`` -> ``3:54``; adds hours only when there are any."""
+    seconds = max(0, int((milliseconds or 0) / 1000))
+    hours, rest = divmod(seconds, 3600)
+    minutes, seconds = divmod(rest, 60)
+    return f"{hours}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes}:{seconds:02d}"
+
+
+def bar(position: int, length: int) -> str:
+    """A text seek bar; empty string when the length is unknown (a live stream)."""
+    if not length:
+        return ""
+    filled = max(0, min(BAR_WIDTH, round(BAR_WIDTH * position / length)))
+    empty = max(0, BAR_WIDTH - filled - 1)
+    return "▬" * filled + "🔘" + "▬" * empty
+
+
+def label(track) -> str:
+    """One line for a track, with markdown from the title defused."""
+    title = discord.utils.escape_markdown(str(getattr(track, "title", "unknown")))[:80]
+    author = discord.utils.escape_markdown(str(getattr(track, "author", "") or ""))[:40]
+    return f"**{title}** — {author}" if author else f"**{title}**"
+
+
+def queue_length(queue) -> int:
+    """Total runtime of everything waiting, in milliseconds."""
+    total = 0
+    for track in queue:
+        total += int(getattr(track, "length", 0) or 0)
+    return total
+
+
+class MusicMixin:
+    """Commands for this sub-cog; assembled into the package cog."""
+
+    # ------------------------------------------------------------ plumbing
+    def _state(self) -> dict:
+        state = getattr(self, "node_state", None)
+        if state is None:
+            state = self.node_state = {}
+        return state
+
+    def _player(self, ctx):
+        """The player in this guild, or ``None``."""
+        guild = getattr(ctx, "guild", None)
+        player = getattr(guild, "voice_client", None) if guild is not None else None
+        return player if isinstance(player, Player) else None
+
+    async def _accepted(self, ctx) -> bool:
+        """The one-time warning. True means the user already said yes."""
+        features = self.bot.config.data.setdefault("features", {})
+        if features.get("music_accepted"):
+            return True
+        features["music_accepted"] = True
+        await ctx.send(nodes.WARNING)
+        try:
+            await api.save_feature(self.bot, "music_accepted", True, tag="MUSIC")
+        except Exception as exc:  # noqa: BLE001 - a failed write must not block music
+            print(f"[MUSIC] could not save acceptance: {type(exc).__name__}: {exc}")
+        return False
+
+    async def _ensure(self, ctx):
+        """The node, or ``None`` after sending the reason."""
+        try:
+            return await nodes.ensure(self.bot, self._state())
+        except nodes.MusicError as exc:
+            await ctx.warn(str(exc))
+            return None
+
+    async def _voice(self, ctx, node):
+        """The player in this guild, joining the author's channel when needed."""
+        player = self._player(ctx)
+        if player is not None:
+            player.node = node
+            return player
+
+        channel = getattr(getattr(ctx.author, "voice", None), "channel", None)
+        if channel is None:
+            await ctx.warn("you are not in a voice channel.")
+            return None
+        try:
+            return await channel.connect(cls=partial(Player, node=node), self_deaf=True, timeout=30)
+        except asyncio.TimeoutError:
+            await ctx.warn("discord did not answer the voice connect. try again.")
+        except discord.ClientException as exc:
+            await ctx.warn(f"could not join: {discord.utils.escape_markdown(str(exc))}")
+        except Exception as exc:  # noqa: BLE001 - permissions, rate limit, channel gone
+            await ctx.warn(f"could not join the voice channel: {type(exc).__name__}: {exc}")
+        return None
+
+    def cog_unload_music(self):
+        """Nothing to cancel: the node lives for the whole python run."""
+        return None
+
+    # ------------------------------------------------------------ playback
+    @commands.command(name="play", aliases=["p"])
+    async def play(self, ctx, *, query: str = ""):
+        """a song, a link or a playlist. usage: .play never gonna give you up"""
+        text = (query or "").strip()
+        if not text:
+            return await ctx.warn("usage: `.play <song or link>`")
+        if not await self._accepted(ctx):
+            return
+        node = await self._ensure(ctx)
+        if node is None:
+            return
+        player = await self._voice(ctx, node)
+        if player is None:
+            return
+
+        try:
+            async with ctx.typing():
+                results = await node.load(text)
+        except nodes.MusicError as exc:
+            return await ctx.warn(str(exc))
+
+        if not results:
+            return await ctx.warn("no tracks for that search.")
+
+        if isinstance(results, Playlist):
+            for track in results.tracks:
+                player.queue.append(track)
+            await ctx.approve(
+                f"queued playlist **{discord.utils.escape_markdown(results.name)[:60]}** — "
+                f"{len(results.tracks)} tracks."
+            )
+            if not player.playing and not player.paused and player.queue:
+                await player.play(player.queue.pop(0))
+            return
+
+        track = results[0]
+        if not player.playing and not player.paused:
+            await player.play(track)
+            return await ctx.approve(f"now playing {label(track)} · `{mmss(track.length)}`")
+
+        player.queue.append(track)
+        await ctx.approve(f"queued {label(track)} · {len(player.queue)} waiting")
+
+    @commands.command(name="vjoin", aliases=["joinvc"])
+    async def vjoin(self, ctx):
+        """join your voice channel without playing. usage: .vjoin
+
+        Not ``.join``: the party cog already owns that name for lobbies.
+        """
+        if not await self._accepted(ctx):
+            return
+        node = await self._ensure(ctx)
+        if node is None:
+            return
+        player = await self._voice(ctx, node)
+        if player is None:
+            return
+        channel = getattr(player, "channel", None)
+        where = discord.utils.escape_markdown(getattr(channel, "name", "voice"))
+        await ctx.approve(f"joined **{where}**.")
+
+    @commands.command(name="skip", aliases=["next"])
+    async def skip(self, ctx):
+        """skip the current track. usage: .skip"""
+        player = self._player(ctx)
+        if player is None:
+            return await ctx.warn("i am not in a voice channel.")
+        if not player.playing and player.current is None:
+            return await ctx.warn("nothing is playing.")
+        upcoming = player.queue[0] if player.queue else None
+        try:
+            await player.skip()
+        except nodes.MusicError as exc:
+            return await ctx.warn(str(exc))
+        if upcoming is None:
+            return await ctx.approve("skipped.")
+        await ctx.approve(f"skipped · next is {label(upcoming)}")
+
+    @commands.command(name="stop")
+    async def stop(self, ctx):
+        """stop and clear the queue, stay in the channel. usage: .stop"""
+        player = self._player(ctx)
+        if player is None:
+            return await ctx.warn("i am not in a voice channel.")
+        player.queue.clear()
+        try:
+            await player.stop()
+        except nodes.MusicError as exc:
+            return await ctx.warn(str(exc))
+        await ctx.approve("stopped. queue cleared.")
+
+    @commands.command(name="pause")
+    async def pause(self, ctx):
+        """hold the track where it is. usage: .pause"""
+        player = self._player(ctx)
+        if player is None:
+            return await ctx.warn("i am not in a voice channel.")
+        if player.paused:
+            return await ctx.warn("it is already paused. `.resume`")
+        try:
+            await player.pause(True)
+        except nodes.MusicError as exc:
+            return await ctx.warn(str(exc))
+        await ctx.approve("paused.")
+
+    @commands.command(name="resume", aliases=["unpause"])
+    async def resume(self, ctx):
+        """continue a paused track. usage: .resume"""
+        player = self._player(ctx)
+        if player is None:
+            return await ctx.warn("i am not in a voice channel.")
+        if not player.paused:
+            return await ctx.warn("nothing is paused.")
+        try:
+            await player.pause(False)
+        except nodes.MusicError as exc:
+            return await ctx.warn(str(exc))
+        await ctx.approve("resumed.")
+
+    @commands.command(name="leave", aliases=["dc"])
+    async def leave(self, ctx):
+        """drop out of the voice channel. usage: .leave"""
+        player = self._player(ctx)
+        if player is None:
+            return await ctx.warn("i am not in a voice channel.")
+        player.queue.clear()
+        try:
+            await player.disconnect()
+        except Exception as exc:  # noqa: BLE001 - already gone
+            return await ctx.warn(f"leave failed: {type(exc).__name__}: {exc}")
+        await ctx.approve("left the voice channel.")
+
+    # ------------------------------------------------------------ state
+    @commands.command(name="queue", aliases=["q"])
+    async def queue(self, ctx, page: str = "1"):
+        """what is waiting. usage: .queue / .queue 2"""
+        player = self._player(ctx)
+        if player is None:
+            return await ctx.warn("i am not in a voice channel.")
+        if not player.queue:
+            return await ctx.warn("the queue is empty.")
+
+        items = list(player.queue)
+        pages = max(1, (len(items) + PAGE_SIZE - 1) // PAGE_SIZE)
+        try:
+            wanted = max(1, min(pages, int(page)))
+        except (TypeError, ValueError):
+            wanted = 1
+
+        start = (wanted - 1) * PAGE_SIZE
+        lines = [f"### queue · {len(items)} tracks · ~{mmss(queue_length(player.queue))}"]
+        if player.current is not None:
+            lines.append(f"`▶` {label(player.current)} · `{mmss(player.current.length)}`")
+        for index, track in enumerate(items[start:start + PAGE_SIZE], start=start + 1):
+            lines.append(f"`{index:02d}` {label(track)} · `{mmss(track.length)}`")
+        if pages > 1:
+            lines.append(f"-# page {wanted}/{pages} · `.queue {wanted + 1 if wanted < pages else 1}`")
+        await ctx.send("\n".join(lines))
+
+    @commands.command(name="nowplaying", aliases=["np", "currentsong"])
+    async def nowplaying(self, ctx):
+        """the current track with a seek bar. usage: .np"""
+        player = self._player(ctx)
+        if player is None:
+            return await ctx.warn("i am not in a voice channel.")
+        track = player.current
+        if track is None:
+            return await ctx.warn("nothing is playing.")
+
+        length = int(getattr(track, "length", 0) or 0)
+        position = max(0, min(int(player.position or 0), length or 0))
+        seek = bar(position, length)
+        where = f"\n`{mmss(position)} {seek} {mmss(length)}`" if seek else ""
+        await ctx.send(
+            f"### now playing\n{label(track)}{where}\n"
+            f"-# {len(player.queue)} waiting · volume {player.volume}% · loop {player.mode}"
+        )
+
+    @commands.command(name="volume", aliases=["vol"])
+    async def volume(self, ctx, value: str = ""):
+        """0 to 150. usage: .volume 40"""
+        player = self._player(ctx)
+        if player is None:
+            return await ctx.warn("i am not in a voice channel.")
+        token = (value or "").strip().rstrip("%")
+        if not token:
+            return await ctx.send(f"volume · **{player.volume}%** (0–{MAX_VOLUME})")
+        try:
+            amount = int(token)
+        except ValueError:
+            return await ctx.warn(f"usage: `.volume 0-{MAX_VOLUME}`")
+        amount = max(0, min(amount, MAX_VOLUME))
+        try:
+            await player.set_volume(amount)
+        except nodes.MusicError as exc:
+            return await ctx.warn(str(exc))
+        await ctx.approve(f"volume · **{amount}%**")
+
+    @commands.command(name="loop", aliases=["repeat"])
+    async def loop(self, ctx, mode: str = ""):
+        """off, track or queue. usage: .loop track"""
+        player = self._player(ctx)
+        if player is None:
+            return await ctx.warn("i am not in a voice channel.")
+        modes = {
+            "off": "off",
+            "none": "off",
+            "track": "track",
+            "song": "track",
+            "queue": "queue",
+            "all": "queue",
+        }
+        token = (mode or "").strip().lower()
+        if not token:
+            token = {"off": "track", "track": "queue"}.get(player.mode, "off")
+        if token not in modes:
+            return await ctx.warn("usage: `.loop off` · `.loop track` · `.loop queue`")
+        player.mode = modes[token]
+        if player.mode == "off":
+            return await ctx.approve("loop off.")
+        await ctx.approve(f"looping the {player.mode}.")
+
+    @commands.command(name="music", aliases=["lavalink"])
+    async def music(self, ctx):
+        """which node is in use, and how to set yours. usage: .music"""
+        state = self._state()
+        configured = nodes.from_config(self.bot)
+        lines = ["### music"]
+
+        if state.get("ready"):
+            where = "ours, local" if state.get("local") else f"`{state.get('identifier')}`"
+            lines.append(f"node · `{state.get('uri')}` · {where}")
+        else:
+            lines.append("node · not connected yet, `.play <song>` starts it")
+
+        if configured is None:
+            lines.append("your node · unset. set `LAVALINK_URI` + `LAVALINK_PASSWORD`")
+            lines.append("-# or `settings.music.uri` / `settings.music.password` from the dashboard")
+        else:
+            lines.append(f"your node · `{configured[0]}`")
+
+        player = self._player(ctx)
+        if player is not None:
+            channel = getattr(player, "channel", None)
+            lines.append(
+                f"voice · **{discord.utils.escape_markdown(getattr(channel, 'name', '?'))}** · "
+                f"{len(player.queue)} waiting · volume {player.volume}%"
+            )
+
+        if not state.get("ready") and configured is None:
+            lines.append("-# with no node set and `java` on the host, we download and run one ourselves")
+        lines.append("-# `.play` `.pause` `.resume` `.skip` `.stop` `.queue` `.np` `.volume` `.loop` `.leave` `.vjoin`")
+        await ctx.send("\n".join(lines))
