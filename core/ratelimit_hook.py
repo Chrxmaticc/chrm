@@ -3,8 +3,12 @@
 One patch on ``Messageable.send`` per process covers commands, custom commands,
 autorespond, automation flows and the scheduler (``ctx.send``, ``channel.send``
 and ``message.reply`` all end there). ``Message.add_reaction`` and
-``Message.edit`` are patched too, because ``autoreact`` can make more reactions
-than messages, and ``.clone`` and ``.transcript`` edit a lot.
+``Message.edit`` are patched too, because ``autorespond`` can make more
+reactions than messages, and ``.clone`` and ``.transcript`` edit a lot.
+
+Two more paths make requests: ``HTTPClient.delete_message``, which is where
+``.purge`` spends its budget (it deletes one by one), and ``GroupChannel.edit``,
+which ``.gcname`` and ``.spamname`` use to rename a group.
 
 A refused action is logged with the command that caused it, so the spammy one
 is easy to find in the console and in ``.ratelimit``.
@@ -15,20 +19,29 @@ object's connection state, so hosting many accounts does not mix them up.
 from collections import deque
 
 import discord
+from discord.http import HTTPClient
 
 from core.ratelimit import Guard, Refused
 
 _BOTS = {}
+_BY_TOKEN = {}
 _SENT = {}
 _ORIGINAL_SEND = discord.abc.Messageable.send
 _ORIGINAL_REACT = discord.Message.add_reaction
 _ORIGINAL_EDIT = discord.Message.edit
+_ORIGINAL_DELETE = HTTPClient.delete_message
+_ORIGINAL_GC_EDIT = discord.GroupChannel.edit
 _PATCHED = False
 
 
 def _bot_for(target):
     state = getattr(target, "_state", None)
     return _BOTS.get(getattr(state, "self_id", None))
+
+
+def bot_for_http(http):
+    """The guard for a bare HTTPClient, which has a token and no state."""
+    return _BY_TOKEN.get(getattr(http, "token", None))
 
 
 def _allowed(bot, action="send"):
@@ -99,6 +112,33 @@ async def _edit(self, *args, **kwargs):
     return await _ORIGINAL_EDIT(self, *args, **kwargs)
 
 
+async def _delete(self, channel_id, message_id, **kwargs):
+    """A delete is a request too; ``.purge`` makes up to 100 of them."""
+    bot = bot_for_http(self)
+    if bot is not None and not _allowed(bot, "delete"):
+        return None
+    return await _ORIGINAL_DELETE(self, channel_id, message_id, **kwargs)
+
+
+async def _gc_edit(self, *args, **kwargs):
+    """A group rename is a request too; ``.spamname`` makes 15 of them."""
+    bot = _bot_for(self)
+    if bot is not None and not _allowed(bot, "rename"):
+        note = _notice(bot, "rename")
+        if note:
+            _remember(bot, await _ORIGINAL_SEND(self, note))
+        return self
+    return await _ORIGINAL_GC_EDIT(self, *args, **kwargs)
+
+
+async def delete_now(message):
+    """Delete one of our own messages with the guard out of the way.
+
+    Only for cleanup after a refusal, so a "loading" line is never left behind.
+    """
+    return await _ORIGINAL_DELETE(message._state.http, message.channel.id, message.id)
+
+
 def install(bot):
     """Give this bot its guard and patch the outgoing paths (once)."""
     global _PATCHED
@@ -106,10 +146,15 @@ def install(bot):
     bot.guard_command = ""
     bot.guard_notified = True
     _BOTS[bot.user_id] = bot
+    token = getattr(getattr(bot, "http", None), "token", None)
+    if token:
+        _BY_TOKEN[token] = bot
     if not _PATCHED:
         discord.abc.Messageable.send = _send
         discord.Message.add_reaction = _react
         discord.Message.edit = _edit
+        HTTPClient.delete_message = _delete
+        discord.GroupChannel.edit = _gc_edit
         _PATCHED = True
     _wrap_invoke(bot)
     return bot.action_guard

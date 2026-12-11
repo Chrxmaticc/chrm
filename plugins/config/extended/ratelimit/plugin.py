@@ -48,8 +48,8 @@ class RateLimitMixin:
                 )
             lines.append(
                 "*over the limit chrm stops sending, it does not just slow down.*\n"
-                "*sends, replies, reactions and edits all count. the console names "
-                "each refused one.*"
+                "*sends, replies, reactions, edits, deletes and group renames all "
+                "count. the console names each refused one.*"
             )
             return await ctx.send("\n".join(lines))
 

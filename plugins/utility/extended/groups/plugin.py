@@ -4,6 +4,7 @@ import asyncio
 import random
 
 from core import api
+from core.ratelimit_hook import delete_now
 
 class GroupChatMixin:
     """Commands for this sub-cog; assembled into the package cog."""
@@ -39,15 +40,23 @@ class GroupChatMixin:
         await ctx.message.delete()
         loading = await ctx.send(f"{self.bot.config.get_emoji('loading')} spamming name {count} times...")
         
+        guard = getattr(self.bot, "action_guard", None)
+        blocked_before = getattr(guard, "blocked", 0)
+
         for i in range(count):
             try:
                 await ctx.channel.edit(name=name)
+                if getattr(guard, "blocked", 0) > blocked_before:
+                    break  # the guard said no, so stop renaming
                 await asyncio.sleep(random.uniform(2.5, 4.0)) # Safe delay
             except Exception as e:
                 print(f"[GC] Spamname error: {e}")
                 break
                 
-        await loading.delete()
+        try:
+            await delete_now(loading)
+        except Exception:
+            pass
 
     # ==========================================
     # MEMBER MANAGEMENT

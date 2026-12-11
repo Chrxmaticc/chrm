@@ -19,6 +19,9 @@ class CleanupMixin:
         except:
             pass
 
+        guard = getattr(self.bot, "action_guard", None)
+        blocked_before = getattr(guard, "blocked", 0)
+
         def is_me(m):
             return m.author.id == self.bot.user.id
 
@@ -36,14 +39,20 @@ class CleanupMixin:
                         except:
                             pass
                 
-                msg = await ctx.send(f"{success} purged {deleted_count} of your messages (dm mode).")
+                stopped = getattr(guard, "blocked", 0) - blocked_before
+                done = max(0, deleted_count - stopped)
+                extra = f" · {stopped} stopped by the guard" if stopped else ""
+                msg = await ctx.send(f"{success} purged {done} of your messages (dm mode){extra}.")
                 await asyncio.sleep(3)
                 await msg.delete()
 
             else:
                 # We are in a server, use the fast bulk delete
                 deleted = await ctx.channel.purge(limit=amount, check=is_me)
-                msg = await ctx.send(f"{success} purged {len(deleted)} of your messages.")
+                stopped = getattr(guard, "blocked", 0) - blocked_before
+                done = max(0, len(deleted) - stopped)
+                extra = f" · {stopped} stopped by the guard" if stopped else ""
+                msg = await ctx.send(f"{success} purged {done} of your messages{extra}.")
                 await asyncio.sleep(3)
                 await msg.delete()
             
