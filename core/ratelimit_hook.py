@@ -2,8 +2,12 @@
 
 One patch on ``Messageable.send`` per process covers commands, custom commands,
 autorespond, automation flows and the scheduler (``ctx.send``, ``channel.send``
-and ``message.reply`` all end there). ``Message.add_reaction`` is patched too,
-because ``autoreact`` can make more reactions than messages.
+and ``message.reply`` all end there). ``Message.add_reaction`` and
+``Message.edit`` are patched too, because ``autoreact`` can make more reactions
+than messages, and ``.clone`` and ``.transcript`` edit a lot.
+
+A refused action is logged with the command that caused it, so the spammy one
+is easy to find in the console and in ``.ratelimit``.
 
 Every bot in this process has its own budget, found by the ``self_id`` on the
 object's connection state, so hosting many accounts does not mix them up.
@@ -18,6 +22,7 @@ _BOTS = {}
 _SENT = {}
 _ORIGINAL_SEND = discord.abc.Messageable.send
 _ORIGINAL_REACT = discord.Message.add_reaction
+_ORIGINAL_EDIT = discord.Message.edit
 _PATCHED = False
 
 
@@ -26,12 +31,12 @@ def _bot_for(target):
     return _BOTS.get(getattr(state, "self_id", None))
 
 
-def _allowed(bot):
+def _allowed(bot, action="send"):
     settings = (bot.config.data or {}).get("settings")
-    return bot.action_guard.allow(settings, getattr(bot, "guard_command", ""))
+    return bot.action_guard.allow(settings, getattr(bot, "guard_command", ""), action)
 
 
-def _notice(bot):
+def _notice(bot, action="send"):
     """One visible line when a command is stopped, so silence never happens.
 
     A refused send returns a stand-in, and a command that only sends then looks
@@ -44,8 +49,8 @@ def _notice(bot):
     bot.guard_notified = True
     limit = getattr(getattr(bot, "action_guard", None), "limit", 0)
     return (
-        f"the guard stopped `{command}`: **{limit}** actions in a minute is the limit "
-        f"and this minute is full. `.ratelimit off` unlocks it."
+        f"the guard stopped `{command}` ({action}): **{limit}** actions in a minute is "
+        "the limit and this minute is full. `.ratelimit` shows the worst ones."
     )
 
 
@@ -65,8 +70,8 @@ def was_sent_by_bot(bot, message_id):
 
 async def _send(self, *args, **kwargs):
     bot = _bot_for(self)
-    if bot is not None and not _allowed(bot):
-        note = _notice(bot)
+    if bot is not None and not _allowed(bot, "send"):
+        note = _notice(bot, "send")
         if note:
             _remember(bot, await _ORIGINAL_SEND(self, note))
         return Refused()
@@ -77,13 +82,25 @@ async def _send(self, *args, **kwargs):
 
 async def _react(self, emoji, *args, **kwargs):
     bot = _bot_for(self)
-    if bot is not None and not _allowed(bot):
+    if bot is not None and not _allowed(bot, "reaction"):
         return Refused()
     return await _ORIGINAL_REACT(self, emoji, *args, **kwargs)
 
 
+async def _edit(self, *args, **kwargs):
+    """A message edit is a request too; one command can make hundreds."""
+    bot = _bot_for(self)
+    if bot is not None and not _allowed(bot, "edit"):
+        note = _notice(bot, "edit")
+        channel = getattr(self, "channel", None)
+        if note and channel is not None:
+            _remember(bot, await _ORIGINAL_SEND(channel, note))
+        return Refused()
+    return await _ORIGINAL_EDIT(self, *args, **kwargs)
+
+
 def install(bot):
-    """Give this bot its guard and patch the two outgoing paths (once)."""
+    """Give this bot its guard and patch the outgoing paths (once)."""
     global _PATCHED
     bot.action_guard = Guard().configure((bot.config.data or {}).get("settings"))
     bot.guard_command = ""
@@ -92,6 +109,7 @@ def install(bot):
     if not _PATCHED:
         discord.abc.Messageable.send = _send
         discord.Message.add_reaction = _react
+        discord.Message.edit = _edit
         _PATCHED = True
     _wrap_invoke(bot)
     return bot.action_guard

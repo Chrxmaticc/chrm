@@ -49,6 +49,7 @@ class Guard:
         self.limit = DEFAULT_LIMIT
         self.enabled = True
         self.blocked = 0
+        self.stopped = {}
         self._logged = 0.0
 
     def configure(self, settings=None):
@@ -70,7 +71,7 @@ class Guard:
         self._trim(time.monotonic())
         return len(self.stamps)
 
-    def allow(self, settings=None, command=""):
+    def allow(self, settings=None, command="", action="send"):
         """Count one action; False means do not send it."""
         self.configure(settings)
         now = time.monotonic()
@@ -82,10 +83,23 @@ class Guard:
             self.stamps.append(now)
             return True
         self.blocked += 1
-        if time.time() - self._logged > LOG_EVERY:
+        self._note(command, action)
+        return False
+
+    def _note(self, command, action):
+        """Name the command that was refused, in the console and in the count."""
+        name = (command or "no command").lower()
+        self.stopped[name] = self.stopped.get(name, 0) + 1
+        first = self.stopped[name] == 1
+        if first or time.time() - self._logged > LOG_EVERY:
             self._logged = time.time()
             print(
-                f"[GUARD] stopped a send: {len(self.stamps)} actions in the last minute "
-                f"(limit {self.limit}, {self.blocked} stopped). `.ratelimit off` unlocks it."
+                f"[GUARD] refused `{name}` ({action}): {len(self.stamps)} actions in "
+                f"the last minute (limit {self.limit}, {self.blocked} refused). "
+                "`.ratelimit` shows the worst ones."
             )
-        return False
+
+    def report(self, top=3):
+        """Commands the guard refused, worst first."""
+        ranked = sorted(self.stopped.items(), key=lambda item: item[1], reverse=True)
+        return ranked[:top]

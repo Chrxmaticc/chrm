@@ -34,14 +34,24 @@ class RateLimitMixin:
 
         if word in ("", "status", "show"):
             state = "on" if guard.enabled else "off"
-            return await ctx.send(
-                "### action guard\n"
-                f"state: **{state}**\n"
-                f"limit: **{guard.limit}** actions / minute\n"
-                f"used: **{guard.used()}** in the last {int(WINDOW)}s\n"
-                f"stopped: **{guard.blocked}** since login\n"
-                "*over the limit chrm stops sending, it does not just slow down.*"
+            worst = guard.report()
+            lines = [
+                "### action guard",
+                f"state: **{state}**",
+                f"limit: **{guard.limit}** actions / minute",
+                f"used: **{guard.used()}** in the last {int(WINDOW)}s",
+                f"stopped: **{guard.blocked}** since login",
+            ]
+            if worst:
+                lines.append(
+                    "worst: " + " · ".join(f"`{name}` **{count}**" for name, count in worst)
+                )
+            lines.append(
+                "*over the limit chrm stops sending, it does not just slow down.*\n"
+                "*sends, replies, reactions and edits all count. the console names "
+                "each refused one.*"
             )
+            return await ctx.send("\n".join(lines))
 
         if word in ("on", "off"):
             guard.enabled = word == "on"
