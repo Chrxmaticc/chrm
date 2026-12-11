@@ -1,0 +1,63 @@
+"""Music: real audio in a voice channel, through Lavalink.
+
+A self-bot cannot decode audio itself (Discord mutes an account that joins a
+channel and never sends a voice payload), so the heavy part stays on a Lavalink
+node: this bot only forwards the voice state and the track commands. Think of it
+as the account pointing at a player, not being the player.
+
+Sub-cogs (``extended/``):
+
+    music   ``.play`` / ``.skip`` / ``.queue`` / ``.np`` / ``.volume`` ... the commands
+    node    where the audio comes from: your node, or one started from here
+
+Loosely based on antixcodes/Music-Selfbot (play/queue/skip/stop/volume/loop/dc),
+but rebuilt on a small client of our own and cut free of the node it hardcoded --
+that repo pointed every install at somebody else's Lavalink, with the password in
+the file. Here the node comes from your environment or the dashboard, and
+nothing is borrowed. ``wavelink`` is deliberately not a dependency: it pulls
+``discord.py``, which overwrites ``discord.py-self`` on install.
+"""
+from discord.ext import commands
+
+from core import context as help_context
+from plugins.music.extended.music import MusicMixin
+
+#: The help surface is a static dict in ``core/context.py``, but the music package
+#: owns its own wording. Registering it here keeps ``.help music`` working without
+#: core having to know which plugins exist, and a reload of this package is safe
+#: because both writes are idempotent.
+HELP_LINES = [
+    ("play <song or link> / vjoin", "queue a track, or only sit in a voice channel"),
+    ("pause / resume", "hold the track, then continue it"),
+    ("skip / stop", "next track, or stop and clear the queue"),
+    ("queue [page] / np", "what is waiting, and what is playing"),
+    ("volume [0-150] / loop off|track|queue", "loudness and repeat"),
+    ("leave", "drop out of the voice channel"),
+    ("music", "which lavalink node is in use, and how to set yours"),
+]
+
+HELP_KEYS = {
+    name: "music"
+    for name in (
+        "music", "lavalink", "play", "song", "queue", "np", "nowplaying",
+        "volume", "loop", "skip", "pause", "resume",
+    )
+}
+
+help_context.CATEGORIES.setdefault("music", HELP_LINES)
+for _key, _category in HELP_KEYS.items():
+    help_context.EXTRA_KEYS.setdefault(_key, _category)
+
+
+class Music(MusicMixin, commands.Cog):
+    def __init__(self, bot):
+        self.bot = bot
+        #: {"ready", "uri", "identifier", "local"} for the node this instance uses
+        self.node_state = {}
+
+    def cog_unload(self):
+        self.cog_unload_music()
+
+
+async def setup(bot):
+    await bot.add_cog(Music(bot))
