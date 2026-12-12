@@ -59,8 +59,13 @@ JAR_URL = "https://github.com/lavalink-devs/Lavalink/releases/latest/download/La
 LAVASRC_DEPENDENCY = "com.github.topi314.lavasrc:lavasrc-plugin:4.8.3"
 LAVASRC_REPOSITORY = "https://maven.lavalink.dev/releases"
 #: soundcloud now serves only fragmented-mp4 streams, and lavalink's own source
-#: cannot read them, so this plugin answers scsearch: instead
-SOUNDY_DEPENDENCY = "com.waris4ly.soundy:plugin:1.1.0"
+#: cannot read them, so this plugin answers scsearch: instead. It is not on a
+#: maven that lavalink can download from, so the jar comes from its release.
+SOUNDY_URL = (
+    "https://github.com/lpaiu-cs/soundy-plugin/releases/download/v1.1.1/"
+    "soundy-plugin-1.1.1.jar"
+)
+SOUNDY_JAR = os.path.join(PLUGIN_DIR, "soundy-plugin-1.1.1.jar")
 
 #: what we search when the person did not say. soundcloud needs no key anywhere
 DEFAULT_SOURCES = "soundcloud"
@@ -280,8 +285,6 @@ lavalink:
   plugins:
     - dependency: "{LAVASRC_DEPENDENCY}"
       repository: "{LAVASRC_REPOSITORY}"
-    - dependency: "{SOUNDY_DEPENDENCY}"
-      repository: "{LAVASRC_REPOSITORY}"
   server:
     password: "{password}"
     sources:
@@ -354,6 +357,9 @@ async def start_local(bot=None):
     if not os.path.isfile(JAR_PATH):
         print("[MUSIC] downloading Lavalink.jar (about 50 MB, once) ...")
         await _download(JAR_URL, JAR_PATH)
+    if not os.path.isfile(SOUNDY_JAR):
+        print("[MUSIC] downloading the soundy plugin ...")
+        await _download(SOUNDY_URL, SOUNDY_JAR)
 
     creds = _creds()
     sources = [name for name in wanted_sources(bot) if name != "soundcloud"]
