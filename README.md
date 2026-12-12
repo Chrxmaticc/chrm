@@ -29,6 +29,7 @@ After a search with several results, the bot lists up to ten with numbers. Send 
 number (for example `2`) in the same channel to pick one; the list stays open for
 a minute. A number outside the list gets the range back.
 
-Commands: `.play`, `.vjoin`, `.pause`, `.resume`, `.skip`, `.stop`, `.queue`,
-`.np`, `.volume`, `.loop`, `.leave`, `.services`, `.music`. (`.join` belongs to
-the party cog.)
+Commands: `.play`, `.vjoin`, `.pause`, `.resume`, `.skip`, `.stop`, `.seek`,
+`.remove`, `.clear`, `.shuffle`, `.move`, `.jump`, `.grab`, `.queue`, `.np`,
+`.volume`, `.loop`, `.leave`, `.services`, `.music`. (`.join` belongs to the
+party cog.)
