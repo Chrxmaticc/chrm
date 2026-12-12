@@ -43,6 +43,8 @@ READY_TIMEOUT = 15.0
 RETRY_DELAY = 0.8
 #: seconds between reconnect attempts, in order
 RECONNECT_DELAYS = (1.0, 3.0, 9.0)
+#: seconds before the one retry of a failed voice state
+VOICE_RETRY_DELAY = 1.5
 #: Lavalink wants a client name in the handshake
 CLIENT_NAME = "chrm/1.0"
 
@@ -185,11 +187,20 @@ def _player_error(status: int, message: str) -> str:
             "the node did not get the voice channel id. "
             "update the node to 4.2.0 or newer."
         )
+    if "connect to voice server" in low:
+        # Lavalink's own words when its voice socket did not open in time. The
+        # account is in the channel at discord, so people see it there with a
+        # warning icon, but no audio can flow.
+        return (
+            "the node could not open the voice connection to discord. "
+            "try `.play` again. if this keeps happening, the node is too slow "
+            "or cannot reach discord's voice servers."
+        )
     if status == 401 or status == 403:
         return "the node rejected the password. check `LAVALINK_PASSWORD`."
     if status == 404:
         return "the node does not know this player any more. try again."
-    if status == 400 and text:
+    if text:
         return f"the node refused that: {text[:140]}"
     return f"the node answered **{status}** for that player update."
 
@@ -660,18 +671,41 @@ class Node:
         await self._call("PATCH", url, body)
 
     async def _call(self, method: str, url: str, body: dict | None = None) -> None:
-        """One REST call to the node, with its refusal turned into plain words."""
+        """One REST call to the node, with its refusal turned into plain words.
+
+        The whole answer is logged before it becomes a sentence: lavalink puts
+        the reason in ``message``, and the stack trace (with ``trace=true``) is
+        the only place that names a deep fault. The log is what a person can
+        paste when the plain line is not enough.
+        """
         try:
-            async with self._http().request(method, url, json=body, headers=self.headers) as resp:
+            async with self._http().request(
+                method, url, json=body, headers=self.headers, params={"trace": "true"}
+            ) as resp:
                 if resp.status in (200, 204):
                     return
                 message = ""
+                trace = ""
                 try:
-                    data = await resp.json()
-                except Exception:  # noqa: BLE001 - not json, keep the status only
+                    raw = await resp.text()
+                except Exception:  # noqa: BLE001 - no body, keep the status
+                    raw = ""
+                try:
+                    data = json.loads(raw) if raw else None
+                except ValueError:
                     data = None
                 if isinstance(data, dict):
-                    message = str(data.get("message") or "")
+                    message = str(data.get("message") or data.get("error") or "").strip()
+                    trace = str(data.get("trace") or "").strip()
+                elif raw.strip():
+                    message = raw.strip()
+                where = url.split("/v4/", 1)[-1]
+                print(
+                    f"[MUSIC] {method} {where} answered {resp.status}"
+                    f"{' - ' + message[:300] if message else ''}"
+                )
+                if trace:
+                    print(f"[MUSIC] node trace: {trace[:600]}")
                 raise MusicError(_player_error(resp.status, message))
         except MusicError:
             raise
@@ -775,6 +809,12 @@ class Player(discord.VoiceProtocol):
         self.session_id: str | None = None
         self._server: dict | None = None
         self._ready = asyncio.Event()
+        #: set when the node refused the voice state for good, so the join stops
+        #: waiting instead of sitting out the whole timeout
+        self._voice_failed = asyncio.Event()
+        #: the one voice update at a time, and the state we last sent
+        self._voice_lock = asyncio.Lock()
+        self._voice_key = None
         self._pending = None
         self._connected = False
         #: why the node refused the voice state, in plain words; "" if it did not
@@ -816,22 +856,33 @@ class Player(discord.VoiceProtocol):
         value = self._position + max(0, drift)
         return min(value, length) if length else value
 
-    async def connect(self, *, timeout: float, reconnect: bool, self_deaf=False, self_mute=False, self_video=False):
+    async def connect(self, *, timeout: float, reconnect: bool, self_deaf=False, self_mute=False,
+                      self_video=False):
         if self.node is None:
             raise MusicError("this player has no node.")
         if self.guild is None:
             raise MusicError("voice needs a server channel, not a dm.")
         self.node.players[self.guild_id] = self
+        self._voice_failed.clear()
         await self.guild.change_voice_state(channel=self.channel, self_deaf=self_deaf, self_mute=self_mute)
+        # the voice state can land before or after the voice server, and the
+        # node can refuse it; stop on the first of those three
+        waiters = [
+            asyncio.create_task(self._ready.wait()),
+            asyncio.create_task(self._voice_failed.wait()),
+        ]
         try:
-            await asyncio.wait_for(self._ready.wait(), timeout=timeout)
-        except asyncio.TimeoutError:
+            await asyncio.wait(waiters, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in waiters:
+                task.cancel()
+        if not self._ready.is_set():
             # drop the player, but do not leave: the account is the person using
             # it, so a failed join must not pull them out of their channel
             await self._forget()
             if self._voice_error:
                 raise MusicError(self._voice_error) from None
-            raise
+            raise asyncio.TimeoutError
         self._connected = True
         if self._pending is not None:
             track, self._pending = self._pending, None
@@ -849,6 +900,8 @@ class Player(discord.VoiceProtocol):
         self.playing = False
         self._connected = False
         self._ready.clear()
+        self._voice_failed.clear()
+        self._voice_key = None
         self.session_id = None
         self._server = None
         if self.guild is not None:
@@ -896,33 +949,59 @@ class Player(discord.VoiceProtocol):
         await self._send_voice_update()
 
     async def _send_voice_update(self) -> None:
+        """Hand the node the whole voice state, once per real change.
+
+        Discord re-sends the same state after a mute or deaf change. Sending it
+        again makes the node drop the voice connection and build it again, so
+        an unchanged state is skipped. A node that cannot open the voice socket
+        in time answers 500 and throws the half-made connection away; one retry
+        after a short wait often lands, because the token is still valid.
+        """
         if self.node is None or not self.session_id or not self._server:
             return
-        event = {
-            "token": self._server.get("token"),
-            "endpoint": self._server.get("endpoint"),
-            "guild_id": str(self.guild_id),
-        }
-        try:
-            await self.node.send({
+        channel_id = str(getattr(self.channel, "id", "") or "") or None
+        key = (
+            self._server.get("token"),
+            self._server.get("endpoint"),
+            self.session_id,
+            channel_id,
+        )
+        async with self._voice_lock:
+            if key == self._voice_key and self._ready.is_set():
+                return
+            event = {
+                "token": self._server.get("token"),
+                "endpoint": self._server.get("endpoint"),
+                "guild_id": str(self.guild_id),
+            }
+            payload = {
                 "op": "voiceUpdate",
                 "guildId": str(self.guild_id),
                 "sessionId": self.session_id,
                 # 4.2.0 and newer need the channel: discord voice is encrypted now
-                "channelId": str(getattr(self.channel, "id", "") or "") or None,
+                "channelId": channel_id,
                 "event": event,
-            })
-        except MusicError as exc:
-            self._voice_error = str(exc)
-            print(f"[MUSIC] voice update failed: {exc}")
-            return
-        self._voice_error = ""
-        if not self._ready.is_set():
-            self._ready.set()
+            }
+            for attempt in (0, 1):
+                try:
+                    await self.node.send(payload)
+                except MusicError as exc:
+                    self._voice_error = str(exc)
+                    print(f"[MUSIC] voice update failed: {exc}")
+                    if attempt == 0:
+                        await asyncio.sleep(VOICE_RETRY_DELAY)
+                        continue
+                    self._voice_failed.set()
+                    return
+                self._voice_key = key
+                self._voice_error = ""
+                self._ready.set()
+                return
 
     async def resend_voice(self) -> None:
         """After a node reconnect, hand it the voice state again."""
         self._ready.clear()
+        self._voice_key = None
         await self._send_voice_update()
 
     # ------------------------------------------------------------ lavalink side
