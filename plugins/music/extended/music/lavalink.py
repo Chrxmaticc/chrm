@@ -15,10 +15,16 @@ Protocol notes that are easy to get wrong:
 
 * Lavalink connects with the password in a header, not in the URL, and originates
   the socket from *us* as a websocket **client**.
-* A player is only "there" after ``voiceUpdate``, which needs both halves of the
-  handshake: ``session_id`` from ``VOICE_STATE_UPDATE`` and the token+endpoint
-  from ``VOICE_SERVER_UPDATE``. Either order is possible, so both are stored and
-  the send happens when the second one lands.
+* In v4 the socket only tells us things. A player update goes over REST, to
+  ``PATCH /v4/sessions/{id}/players/{guild}``; anything sent on the socket is
+  dropped with "Lavalink v4 does not support websocket messages".
+* A player is only "there" after the voice state is sent, which needs both
+  halves of the handshake: ``sessionId`` from ``VOICE_STATE_UPDATE`` and the
+  token+endpoint from ``VOICE_SERVER_UPDATE``. Either order is possible, so both
+  are stored and the send happens when the second one lands.
+* Discord needs ``channelId`` in the voice state (4.2.0 and newer, for the
+  end-to-end encryption it now requires). Without it the node cannot open the
+  voice connection, so the account joins and nothing is heard.
 * Track end is announced to us; nothing plays by itself. :meth:`Player._on_track_end`
   is the only place that decides what comes next.
 """
@@ -119,6 +125,73 @@ MOBILE_HOSTS = {
     "m.soundcloud.com": "soundcloud.com",
     "m.deezer.com": "deezer.com",
 }
+
+#: discord voice close codes that a person can act on. 4xxx from the voice
+#: socket, plus the one that says the node is too old for discord's encryption.
+VOICE_CLOSED = {
+    4006: "discord ended the voice session. `.play` again.",
+    4014: "discord moved this account out of the voice channel. `.play` again.",
+    4015: "discord's voice server crashed. try again.",
+    4016: "discord did not accept the voice encryption. update the node to 4.2.0 or newer.",
+    4017: (
+        "discord requires end-to-end encryption (DAVE) in voice. "
+        "update the node to 4.2.0 or newer."
+    ),
+    4021: "discord is limiting this account's voice joins. wait a minute, then try again.",
+    4022: "the voice call ended. join again.",
+}
+
+
+def _player_body(payload: dict) -> dict | None:
+    """The REST body for one player op, or ``None`` when we do not know the op.
+
+    Lavalink v4 takes the whole voice state as ``voice`` and the rest as plain
+    player fields. ``stop`` is a null track, not an op of its own.
+    """
+    op = str(payload.get("op") or "")
+    if op == "voiceUpdate":
+        event = payload.get("event") or {}
+        return {
+            "voice": {
+                "token": event.get("token"),
+                "endpoint": event.get("endpoint"),
+                "sessionId": payload.get("sessionId"),
+                "channelId": payload.get("channelId"),
+            }
+        }
+    if op == "play":
+        track = payload.get("track") or {}
+        body = {"track": {"encoded": track.get("encoded")}}
+        if payload.get("volume") is not None:
+            body["volume"] = payload["volume"]
+        return body
+    if op == "pause":
+        return {"paused": bool(payload.get("pause"))}
+    if op == "volume":
+        return {"volume": payload.get("volume")}
+    if op == "seek":
+        return {"position": payload.get("position")}
+    if op == "stop":
+        return {"track": {"encoded": None}}
+    return None
+
+
+def _player_error(status: int, message: str) -> str:
+    """A plain line for a refused player update."""
+    text = (message or "").strip()
+    low = text.lower()
+    if "channelid must be provided" in low:
+        return (
+            "the node did not get the voice channel id. "
+            "update the node to 4.2.0 or newer."
+        )
+    if status == 401 or status == 403:
+        return "the node rejected the password. check `LAVALINK_PASSWORD`."
+    if status == 404:
+        return "the node does not know this player any more. try again."
+    if status == 400 and text:
+        return f"the node refused that: {text[:140]}"
+    return f"the node answered **{status}** for that player update."
 
 
 class MusicError(Exception):
@@ -348,6 +421,8 @@ class Node:
         self._ws = None
         self._listener = None
         self._closing = False
+        #: the node's session id from its ``ready`` frame; player calls need it
+        self.session_id: str | None = None
 
     # ------------------------------------------------------------ plumbing
     def _http(self) -> aiohttp.ClientSession:
@@ -376,6 +451,14 @@ class Node:
                 version = str(item.get("version") or "").strip()
                 names.append(f"{item.get('name')} {version}".strip())
         return names
+
+    @property
+    def version(self) -> str:
+        """The node's Lavalink version, "" when it did not say."""
+        version = (self._info or {}).get("version")
+        if isinstance(version, dict):
+            return str(version.get("semver") or "").strip()
+        return str(version or "").strip()
 
     async def info(self) -> dict:
         """``GET /v4/info``: version, source managers, plugins. Cached.
@@ -552,17 +635,50 @@ class Node:
 
         if str(ready.get("op")) != "ready":
             raise MusicError(f"`{self.uri}` did not answer like lavalink v4 (no ready frame).")
+        self.session_id = str(ready.get("sessionId") or "") or None
         self._closing = False
         self._listener = asyncio.create_task(self._listen())
         return self
 
     async def send(self, payload: dict) -> None:
-        if self._ws is None or self._ws.closed:
-            raise MusicError("the node socket is closed.")
+        """Send one player update over REST. Raises :class:`MusicError`.
+
+        The socket is read-only in v4. This is the call that actually joins the
+        voice channel and starts the audio, so its answer is worth reading.
+        """
+        if not self.session_id:
+            raise MusicError("the node is not ready yet. try again in a moment.")
+        guild_id = str(payload.get("guildId") or "0")
+        url = f"{self.uri}/v4/sessions/{self.session_id}/players/{guild_id}"
+        if str(payload.get("op") or "") == "destroy":
+            await self._call("DELETE", url)
+            return
+        body = _player_body(payload)
+        if body is None:
+            print(f"[MUSIC] unknown player op {payload.get('op')!r} was not sent")
+            return
+        await self._call("PATCH", url, body)
+
+    async def _call(self, method: str, url: str, body: dict | None = None) -> None:
+        """One REST call to the node, with its refusal turned into plain words."""
         try:
-            await self._ws.send_json(payload)
-        except Exception as exc:  # noqa: BLE001 - socket died between checks
-            raise MusicError(f"could not talk to the node: {type(exc).__name__}: {exc}") from None
+            async with self._http().request(method, url, json=body, headers=self.headers) as resp:
+                if resp.status in (200, 204):
+                    return
+                message = ""
+                try:
+                    data = await resp.json()
+                except Exception:  # noqa: BLE001 - not json, keep the status only
+                    data = None
+                if isinstance(data, dict):
+                    message = str(data.get("message") or "")
+                raise MusicError(_player_error(resp.status, message))
+        except MusicError:
+            raise
+        except asyncio.TimeoutError:
+            raise MusicError("the node did not answer in time. try again.") from None
+        except Exception as exc:  # noqa: BLE001 - dns, tls, refused
+            raise MusicError(f"could not reach the node: {type(exc).__name__}: {exc}") from None
 
     async def _listen(self):
         assert self._ws is not None
@@ -628,7 +744,15 @@ class Node:
         elif kind == "TrackStuckEvent":
             await player._on_track_end("stuck")
         elif kind == "WebSocketClosedEvent":
-            print(f"[MUSIC] voice socket closed in {payload.get('guildId')}: {payload.get('code')}")
+            code = _as_int(payload.get("code"))
+            print(
+                f"[MUSIC] voice socket closed in {payload.get('guildId')}: "
+                f"{code} {payload.get('reason') or ''}"
+            )
+            why = VOICE_CLOSED.get(code)
+            if why and player._last_close != code:
+                player._last_close = code
+                await player.notify(why)
 
 
 def _as_int(value):
@@ -653,6 +777,10 @@ class Player(discord.VoiceProtocol):
         self._ready = asyncio.Event()
         self._pending = None
         self._connected = False
+        #: why the node refused the voice state, in plain words; "" if it did not
+        self._voice_error = ""
+        #: the last voice close code we told the channel about
+        self._last_close = 0
         #: True when a track end should pull the next one (``.skip``) instead of
         #: staying quiet (``.stop``)
         self._advance = False
@@ -701,6 +829,8 @@ class Player(discord.VoiceProtocol):
             # drop the player, but do not leave: the account is the person using
             # it, so a failed join must not pull them out of their channel
             await self._forget()
+            if self._voice_error:
+                raise MusicError(self._voice_error) from None
             raise
         self._connected = True
         if self._pending is not None:
@@ -745,6 +875,17 @@ class Player(discord.VoiceProtocol):
 
     # ------------------------------------------------------------ voice handshake
     async def on_voice_state_update(self, data) -> None:
+        if "channel_id" in data and data.get("channel_id") is None:
+            # discord took the account out: a kick, a move, or the end of the call
+            if self._connected:
+                self._connected = False
+                self._ready.clear()
+                self.playing = False
+                await self.notify(
+                    "discord took this account out of the voice channel. "
+                    "`.play` again to rejoin."
+                )
+            return
         session = data.get("session_id")
         if session:
             self.session_id = str(session)
@@ -767,11 +908,15 @@ class Player(discord.VoiceProtocol):
                 "op": "voiceUpdate",
                 "guildId": str(self.guild_id),
                 "sessionId": self.session_id,
+                # 4.2.0 and newer need the channel: discord voice is encrypted now
+                "channelId": str(getattr(self.channel, "id", "") or "") or None,
                 "event": event,
             })
         except MusicError as exc:
+            self._voice_error = str(exc)
             print(f"[MUSIC] voice update failed: {exc}")
             return
+        self._voice_error = ""
         if not self._ready.is_set():
             self._ready.set()
 
