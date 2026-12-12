@@ -10,6 +10,10 @@ Sub-cogs (``extended/``):
     music   ``.play`` / ``.skip`` / ``.queue`` / ``.np`` / ``.volume`` ... the commands
     node    where the audio comes from: your node, or one started from here
 
+Deezer is the default source. There is no youtube path: ``node`` writes an
+``application.yml`` with ``youtube: false`` and the plugin list has no youtube
+entry, so the bot cannot fall back to it by accident.
+
 Loosely based on antixcodes/Music-Selfbot (play/queue/skip/stop/volume/loop/dc),
 but rebuilt on a small client of our own and cut free of the node it hardcoded --
 that repo pointed every install at somebody else's Lavalink, with the password in
@@ -33,6 +37,7 @@ HELP_LINES = [
     ("queue [page] / np", "what is waiting, and what is playing"),
     ("volume [0-150] / loop off|track|queue", "loudness and repeat"),
     ("leave", "drop out of the voice channel"),
+    ("services", "which services the node can search, and the one in use"),
     ("music", "which lavalink node is in use, and how to set yours"),
 ]
 
@@ -40,7 +45,7 @@ HELP_KEYS = {
     name: "music"
     for name in (
         "music", "lavalink", "play", "song", "queue", "np", "nowplaying",
-        "volume", "loop", "skip", "pause", "resume",
+        "volume", "loop", "skip", "pause", "resume", "services", "sources",
     )
 }
 

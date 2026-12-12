@@ -13,16 +13,67 @@ Before the first music command the bot sends a warning:
 > lavalink, or use ours. also: streaming unlicensed or leaked music will get ya
 > banned from chrm.
 
-Two ways to give it a node, checked in this order:
+### sources
+
+Deezer is the default, and the only one searched unless you say otherwise. It
+plays its own audio, so nothing has to be mirrored onto it.
+
+There is no youtube path anywhere: it is not searched, the plugin is not
+installed, and our own node writes `youtube: false`. Do not expect it.
+
+Other services are there if you want them. Set `MUSIC_SOURCES` (or
+`settings.music.sources`) to the list you want tried, in order:
+
+| source | search | what it needs |
+| --- | --- | --- |
+| `deezer` | `dzsearch:` | `DEEZER_ARL` + `DEEZER_MASTER_KEY` on the node |
+| `spotify` | `spsearch:` | `SPOTIFY_CLIENT_ID` + `SPOTIFY_CLIENT_SECRET`, mirrored |
+| `applemusic` | `amsearch:` | apple keys, set on the node itself, mirrored |
+| `yandexmusic` | `ymsearch:` | yandex token, set on the node itself |
+| `soundcloud` | `scsearch:` | nothing |
+
+The bot does not assume any of this: it reads the node's `/v4/info` and uses the
+first source from your list that the node actually reports. That is why a node
+you set up yourself works as well as ours. `.services` prints what it found, and
+one search can pick another service: `.play spsearch: ocean drive`.
+
+### the node
+
+Two ways to give it one, checked in this order:
 
 1. **your own** — set `LAVALINK_URI` and `LAVALINK_PASSWORD` in `.env`, or
    `settings.music.uri` / `settings.music.password` from the dashboard. This is
-   the option for Render, where there is no java.
+   the option for Render, where there is no java. The node needs the LavaSrc
+   plugin for deezer:
+
+   ```yaml
+   lavalink:
+     plugins:
+       - dependency: "com.github.topi314.lavasrc:lavasrc-plugin:4.8.3"
+         repository: "https://maven.lavalink.dev/releases"
+   plugins:
+     lavasrc:
+       providers:
+         - "dzsearch:%QUERY%"
+         - "scsearch:%QUERY%"
+       sources:
+         deezer: true
+       deezer:
+         arl: "your deezer arl cookie"
+         masterDecryptionKey: "your deezer master decryption key"
+   ```
+
+   Those two deezer values are the reason deezer cannot be a zero-config
+   source: get the arl from a logged-in deezer browser session, and the master
+   key from the deezer plugin's own docs. Keep both on the node, not in this
+   repo.
 2. **ours** — with neither set and `java` on the host, the plugin downloads
-   `Lavalink.jar` plus the youtube-source plugin into `lavalink/`, writes an
-   `application.yml` with a generated password and runs it on a free local port.
+   `Lavalink.jar` into `lavalink/`, writes an `application.yml` with a generated
+   password and the LavaSrc plugin, and runs it on a free local port. A source
+   whose keys are missing stays off, and the console says which env var it wants.
    `MUSIC_LOCAL_NODE=0` turns that off. That folder holds a ~50 MB jar, the
    generated password and the node log, so do not commit it.
 
 Commands: `.play`, `.vjoin`, `.pause`, `.resume`, `.skip`, `.stop`, `.queue`,
-`.np`, `.volume`, `.loop`, `.leave`, `.music`. (`.join` belongs to the party cog.)
+`.np`, `.volume`, `.loop`, `.leave`, `.services`, `.music`. (`.join` belongs to
+the party cog.)
