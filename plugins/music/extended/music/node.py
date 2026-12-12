@@ -5,8 +5,9 @@ ways to get a node, checked in this order:
 
 1. **yours** -- ``LAVALINK_URI`` + ``LAVALINK_PASSWORD`` in the environment, or
    ``settings.music.uri`` / ``settings.music.password`` from the dashboard. Point
-   it at a node you host anywhere, Render included. The bot reads that node's
-   ``/v4/info`` and uses whatever sources it runs, so nothing has to match here.
+   it at a node on a host that keeps UDP: Railway, Fly.io or a VPS. Render drops
+   UDP, so voice cannot work there. The bot reads that node's ``/v4/info`` and
+   uses whatever sources it runs, so nothing has to match here.
 2. **ours** -- with neither set, and ``java`` on the host, :func:`start_local`
    downloads ``Lavalink.jar`` into ``lavalink/``, writes an ``application.yml``
    with a generated password and the LavaSrc plugin, and runs it on a free local
@@ -69,6 +70,10 @@ SOUNDY_JAR = os.path.join(PLUGIN_DIR, "soundy-plugin-1.1.1.jar")
 
 #: what we search when the person did not say. soundcloud needs no key anywhere
 DEFAULT_SOURCES = "soundcloud"
+
+#: hosts that cannot send voice: they drop UDP, so the lavalink join times out
+#: with 500 "Failed to connect to voice server" and no audio flows
+NO_VOICE_HOSTS = ("onrender.com",)
 
 #: a keyed source needs these in ``plugins.lavasrc`` before it will start
 REQUIRED_KEYS = {
@@ -182,6 +187,13 @@ def _creds() -> dict:
     }
 
 
+def no_voice_host(uri: str) -> bool:
+    """True when ``uri`` is on a host that drops the UDP a voice join needs."""
+    host = uri.partition("://")[2].partition("/")[0].rsplit("@", 1)[-1]
+    host = host.partition(":")[0].strip("[]").lower()
+    return any(host == name or host.endswith("." + name) for name in NO_VOICE_HOSTS)
+
+
 def _usable(name: str, creds: dict) -> bool:
     """True when our own node can enable ``name`` with the keys we have."""
     need = REQUIRED_KEYS.get(name)
@@ -287,6 +299,9 @@ lavalink:
       repository: "{LAVASRC_REPOSITORY}"
   server:
     password: "{password}"
+    # a voice join that takes longer than this fails with 500 and no audio
+    timeouts:
+      connectTimeoutMs: 15000
     sources:
       youtube: false
       bandcamp: true
@@ -422,6 +437,12 @@ async def ensure(bot, state: dict):
         spec = await start_local(bot)
 
     uri, password, identifier = spec
+    if not local and no_voice_host(uri):
+        raise MusicError(
+            "this node is on render, and render drops udp. lavalink needs udp for "
+            "voice, so the join fails with 500 and people see a warning icon. use a "
+            "host with udp, like railway, or run our own node."
+        )
     node = Node(uri, password, identifier)
     try:
         await node.connect(bot)
