@@ -4,17 +4,18 @@ Lavalink does the decoding, so this account never touches the audio stream. Two
 ways to get a node, checked in this order:
 
 1. **yours** -- ``LAVALINK_URI`` + ``LAVALINK_PASSWORD`` in the environment, or
-   ``settings.music.uri`` / ``settings.music.password`` from the dashboard. This
-   is the option that works on Render, where there is no java at all.
+   ``settings.music.uri`` / ``settings.music.password`` from the dashboard. Point
+   it at a node you host anywhere, Render included. The bot reads that node's
+   ``/v4/info`` and uses whatever sources it runs, so nothing has to match here.
 2. **ours** -- with neither set, and ``java`` on the host, :func:`start_local`
-   downloads ``Lavalink.jar`` and the youtube-source plugin into ``lavalink/``,
-   writes an ``application.yml`` with a generated password and runs it on a free
-   local port. That is the "lavalink inside the code" the js repo had, in python.
-   ``MUSIC_LOCAL_NODE=0`` turns it off and nothing is downloaded.
+   downloads ``Lavalink.jar`` into ``lavalink/``, writes an ``application.yml``
+   with a generated password and the LavaSrc plugin, and runs it on a free local
+   port. ``MUSIC_LOCAL_NODE=0`` turns it off and nothing is downloaded.
 
-One node serves every instance in the engine, so :func:`start_local` keeps a
-single process for the whole python run and :func:`ensure` opens one socket per
-bot.
+Deezer is the default: it plays the audio itself, with no mirror. Spotify and
+Apple Music have no audio of their own -- LavaSrc mirrors them onto a direct
+source -- so ``MUSIC_SOURCES`` turns them on for links and searches. There is no
+youtube path at all: not in the search, not in the plugin list.
 """
 from __future__ import annotations
 
@@ -29,7 +30,7 @@ import time
 
 import aiohttp
 
-from .lavalink import MusicError, Node
+from .lavalink import PREFIX_OF, MusicError, Node
 
 #: shown once per account, before the first music command does anything
 WARNING = (
@@ -48,9 +49,27 @@ CONFIG_PATH = os.path.join(NODE_DIR, "application.yml")
 LOG_PATH = os.path.join(NODE_DIR, "lavalink.log")
 PASSWORD_PATH = os.path.join(NODE_DIR, "password.txt")
 
-#: stable URLs: the Lavalink release asset and the youtube plugin API
+#: the Lavalink release asset
 JAR_URL = "https://github.com/lavalink-devs/Lavalink/releases/latest/download/Lavalink.jar"
-YOUTUBE_API = "https://api.github.com/repos/lavalink-devs/youtube-source/releases/latest"
+
+#: the plugin that brings deezer (and spotify/apple music links) to the node
+LAVASRC_DEPENDENCY = "com.github.topi314.lavasrc:lavasrc-plugin:4.8.3"
+LAVASRC_REPOSITORY = "https://maven.lavalink.dev/releases"
+
+#: what we search when the person did not say
+DEFAULT_SOURCES = "deezer"
+
+#: a keyed source needs these in ``plugins.lavasrc`` before it will start
+REQUIRED_KEYS = {
+    "deezer": ("arl", "masterDecryptionKey"),
+    "spotify": ("clientId", "clientSecret"),
+}
+
+#: and these are the env vars that fill them
+SOURCE_ENV = {
+    "deezer": ("DEEZER_ARL", "DEEZER_MASTER_KEY"),
+    "spotify": ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET"),
+}
 
 DEFAULT_PORT = 2333
 START_TIMEOUT = 90.0
@@ -63,6 +82,15 @@ _SPEC = None
 # ---------------------------------------------------------------- settings
 def _env(name: str) -> str:
     return (os.getenv(name) or "").strip()
+
+
+def _block(bot) -> dict:
+    """``settings.music`` from the dashboard blob, or ``{}``."""
+    try:
+        block = (bot.config.data.get("settings") or {}).get("music") or {}
+    except AttributeError:
+        block = {}
+    return block if isinstance(block, dict) else {}
 
 
 def normalize_uri(raw: str) -> str:
@@ -81,13 +109,7 @@ def from_config(bot):
     The environment wins, so a host can set the node once without the dashboard
     blob (which is rewritten on every sync) forgetting it.
     """
-    block = {}
-    try:
-        block = (bot.config.data.get("settings") or {}).get("music") or {}
-    except AttributeError:
-        block = {}
-    if not isinstance(block, dict):
-        block = {}
+    block = _block(bot)
 
     uri = normalize_uri(_env("LAVALINK_URI") or str(block.get("uri") or ""))
     password = _env("LAVALINK_PASSWORD") or str(block.get("password") or "")
@@ -95,6 +117,40 @@ def from_config(bot):
     if not uri or not password:
         return None
     return uri, password, identifier
+
+
+def wanted_sources(bot) -> tuple[str, ...]:
+    """Sources to try, in order. ``MUSIC_SOURCES=deezer,spotify`` or dashboard."""
+    raw = _env("MUSIC_SOURCES") or str(_block(bot).get("sources") or "") or DEFAULT_SOURCES
+    names = []
+    for part in raw.replace(";", ",").split(","):
+        name = part.strip().lower().replace(" ", "")
+        if name and name not in names:
+            names.append(name)
+    return tuple(names)
+
+
+def _creds() -> dict:
+    """Keys for the sources our own node can start, read from the environment."""
+    return {
+        "deezer": {
+            "arl": _env("DEEZER_ARL"),
+            "masterDecryptionKey": _env("DEEZER_MASTER_KEY"),
+        },
+        "spotify": {
+            "clientId": _env("SPOTIFY_CLIENT_ID"),
+            "clientSecret": _env("SPOTIFY_CLIENT_SECRET"),
+        },
+    }
+
+
+def _usable(name: str, creds: dict) -> bool:
+    """True when our own node can enable ``name`` with the keys we have."""
+    need = REQUIRED_KEYS.get(name)
+    if not need:
+        return False
+    keys = creds.get(name) or {}
+    return all(keys.get(key) for key in need)
 
 
 def local_allowed() -> bool:
@@ -138,13 +194,57 @@ def _password() -> str:
     return value
 
 
-def application_yml(password: str, port: int) -> str:
-    """A minimal Lavalink v4 config: no built-in youtube, plugin does that."""
+def application_yml(password: str, port: int, sources=("deezer",), creds=None) -> str:
+    """Our node's config: LavaSrc for ``sources``, and no youtube anywhere.
+
+    A source only goes in when its keys are present, because a half-configured
+    source stops the plugin from loading.
+    """
+    keys = creds if isinstance(creds, dict) else {}
+    have = [
+        name
+        for name in sources
+        if name in PREFIX_OF and name != "soundcloud" and _usable(name, keys)
+    ]
+
+    providers = "\n".join(f'      - "{PREFIX_OF[name]}:%QUERY%"' for name in have)
+    providers = f"{providers}\n" if providers else ""
+    providers += '      - "scsearch:%QUERY%"'  # built in, needs no keys
+
+    flags = "\n".join(
+        f"      {name}: {'true' if name in have else 'false'}"
+        for name in (
+            "spotify",
+            "applemusic",
+            "deezer",
+            "yandexmusic",
+            "flowerytts",
+            "vkmusic",
+            "tidal",
+            "qobuz",
+        )
+    )
+
+    extra = ""
+    for name, fields in (
+        ("deezer", ("arl", "masterDecryptionKey")),
+        ("spotify", ("clientId", "clientSecret")),
+    ):
+        if name not in have:
+            continue
+        block = keys.get(name) or {}
+        extra += f"    {name}:\n" + "".join(
+            f'      {field}: "{block.get(field, "")}"\n' for field in fields
+        )
+
     return f"""server:
   port: {port}
   address: 127.0.0.1
 lavalink:
   pluginsDir: ./plugins
+  plugins:
+    - dependency: "{LAVASRC_DEPENDENCY}"
+      repository: "{LAVASRC_REPOSITORY}"
   server:
     password: "{password}"
     sources:
@@ -157,14 +257,12 @@ lavalink:
       http: true
       local: false
 plugins:
-  youtube:
-    enabled: true
-    clients:
-      - MUSIC
-      - ANDROID_VR
-      - WEB
-      - WEBEMBEDDED
-logging:
+  lavasrc:
+    providers:
+{providers}
+    sources:
+{flags}
+{extra}logging:
   level:
     root: INFO
   logback:
@@ -188,36 +286,6 @@ async def _download(url: str, path: str) -> int:
             return os.path.getsize(path)
 
 
-async def _youtube_plugin():
-    """``(name, url)`` of the newest ``youtube-plugin-*.jar``, or ``None``."""
-    try:
-        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=20)) as session:
-            async with session.get(
-                YOUTUBE_API, headers={"Accept": "application/vnd.github+json"}
-            ) as resp:
-                if resp.status != 200:
-                    return None
-                data = await resp.json()
-    except Exception as exc:  # noqa: BLE001 - a missing plugin is not fatal
-        print(f"[MUSIC] youtube plugin lookup failed: {type(exc).__name__}: {exc}")
-        return None
-    for asset in data.get("assets") or []:
-        name = str(asset.get("name") or "")
-        if name.startswith("youtube-plugin") and name.endswith(".jar") and "sources" not in name:
-            return name, str(asset.get("browser_download_url") or "")
-    return None
-
-
-def _has_youtube_plugin() -> bool:
-    try:
-        return any(
-            name.startswith("youtube-plugin") and name.endswith(".jar")
-            for name in os.listdir(PLUGIN_DIR)
-        )
-    except OSError:
-        return False
-
-
 def stop_local() -> None:
     """Stop the node we started, if any. Safe to call more than once."""
     global _PROCESS
@@ -230,7 +298,7 @@ def stop_local() -> None:
     _PROCESS = None
 
 
-async def start_local():
+async def start_local(bot=None):
     """Download and run our own node. Returns ``(uri, password, "local")``."""
     global _PROCESS, _SPEC
 
@@ -248,18 +316,25 @@ async def start_local():
     if not os.path.isfile(JAR_PATH):
         print("[MUSIC] downloading Lavalink.jar (about 50 MB, once) ...")
         await _download(JAR_URL, JAR_PATH)
-    if not _has_youtube_plugin():
-        found = await _youtube_plugin()
-        if found:
-            print(f"[MUSIC] downloading {found[0]} ...")
-            await _download(found[1], os.path.join(PLUGIN_DIR, found[0]))
+
+    creds = _creds()
+    sources = [name for name in wanted_sources(bot) if name != "soundcloud"]
+    usable = [name for name in sources if _usable(name, creds)]
+    for name in sources:
+        if name in usable:
+            continue
+        need = SOURCE_ENV.get(name)
+        if need:
+            print(f"[MUSIC] our node leaves {name} off: set {' and '.join(need)}")
         else:
-            print("[MUSIC] youtube plugin missing: only links the node knows will load")
+            print(f"[MUSIC] our node leaves {name} off: no key for it here")
+    if not usable:
+        print("[MUSIC] no source with keys: searches fall back to soundcloud")
 
     password = _password()
     port = _free_port()
     with open(CONFIG_PATH, "w", encoding="utf-8") as handle:
-        handle.write(application_yml(password, port))
+        handle.write(application_yml(password, port, sources, creds))
 
     log = open(LOG_PATH, "ab")
     _PROCESS = subprocess.Popen(
@@ -300,16 +375,20 @@ async def ensure(bot, state: dict):
                 "no node set. put `LAVALINK_URI` and `LAVALINK_PASSWORD` in the "
                 "environment, or `settings.music.uri` / `settings.music.password`."
             )
-        spec = await start_local()
+        spec = await start_local(bot)
 
     uri, password, identifier = spec
     node = Node(uri, password, identifier)
     try:
         await node.connect(bot)
+        source = await node.prepare(wanted_sources(bot))
     except MusicError:
         await node.close()
         raise
 
-    state.update(ready=True, uri=uri, identifier=identifier, local=local, node=node)
-    print(f"[MUSIC] node {identifier} ready at {uri}")
+    state.update(
+        ready=True, uri=uri, identifier=identifier, local=local, node=node, source=source
+    )
+    where = f"searching {source}" if source else "no usable search source"
+    print(f"[MUSIC] node {identifier} ready at {uri} · {where}")
     return node
