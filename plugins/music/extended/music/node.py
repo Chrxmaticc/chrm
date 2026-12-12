@@ -58,6 +58,9 @@ JAR_URL = "https://github.com/lavalink-devs/Lavalink/releases/latest/download/La
 #: the plugin that brings deezer (and spotify/apple music links) to the node
 LAVASRC_DEPENDENCY = "com.github.topi314.lavasrc:lavasrc-plugin:4.8.3"
 LAVASRC_REPOSITORY = "https://maven.lavalink.dev/releases"
+#: soundcloud now serves only fragmented-mp4 streams, and lavalink's own source
+#: cannot read them, so this plugin answers scsearch: instead
+SOUNDY_DEPENDENCY = "com.waris4ly.soundy:plugin:1.1.0"
 
 #: what we search when the person did not say. soundcloud needs no key anywhere
 DEFAULT_SOURCES = "soundcloud"
@@ -234,11 +237,12 @@ def application_yml(password: str, port: int, sources=("soundcloud",), creds=Non
     have = [
         name
         for name in sources
-        if name in PREFIX_OF and name != "soundcloud" and _usable(name, keys)
+        if name in PREFIX_OF and name != "soundcloud" and name != "soundy"
+        and _usable(name, keys)
     ]
 
-    # soundcloud is not here: lavalink's own source manager answers `scsearch:`,
-    # and the plugin's provider for it fails now and then.
+    # soundcloud is not here: soundy answers `scsearch:`, and lavalink's own
+    # soundcloud source cannot read the format soundcloud serves now.
     listed = "\n".join(f'      - "{PREFIX_OF[name]}:%QUERY%"' for name in have)
     providers = f"    providers:\n{listed}\n" if listed else "    providers: []\n"
 
@@ -276,18 +280,22 @@ lavalink:
   plugins:
     - dependency: "{LAVASRC_DEPENDENCY}"
       repository: "{LAVASRC_REPOSITORY}"
+    - dependency: "{SOUNDY_DEPENDENCY}"
+      repository: "{LAVASRC_REPOSITORY}"
   server:
     password: "{password}"
     sources:
       youtube: false
       bandcamp: true
-      soundcloud: true
+      soundcloud: false
       twitch: true
       vimeo: true
       nico: false
       http: true
       local: false
 plugins:
+  soundy:
+    enabled: true
   lavasrc:
 {providers}    sources:
 {flags}

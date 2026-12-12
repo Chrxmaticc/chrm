@@ -52,16 +52,26 @@ PREFIX_OF = {
     "jiosaavn": "jssearch",
     "vkmusic": "vksearch",
     "soundcloud": "scsearch",
+    # soundy is the soundcloud plugin that reads the one format soundcloud still
+    # serves; it answers the same scsearch: prefix
+    "soundy": "scsearch",
     "bandcamp": "bcsearch",
 }
 
 #: tried in this order when the person did not name a source. Soundcloud needs
 #: no key on any node, so it is first; the rest need keys, and deezer needs the
 #: arl cookie, which only a browser's devtools can read.
-FALLBACK_SOURCES = ("soundcloud", "deezer", "applemusic", "spotify", "yandexmusic")
+FALLBACK_SOURCES = (
+    "soundcloud",
+    "soundy",
+    "deezer",
+    "applemusic",
+    "spotify",
+    "yandexmusic",
+)
 
-#: the backup search. Lavalink's own soundcloud source answers it, with no plugin
-#: and no key, so every node has it.
+#: the backup search. Soundcloud answers it, with no plugin and no key, so every
+#: node has it.
 BACKUP_PREFIX = "scsearch"
 
 #: a query that already says where to look, so it is left alone. Youtube is not
@@ -149,6 +159,10 @@ def _load_error(data, identifier: str = "") -> str:
         (("404", "no tracks", "not found"), "the service does not have that track."),
         (("401", "403", "invalid client", "unauthorized"), "the node could not sign in to the service."),
         (("500", "502", "503", "504", "unavailable"), "the service is down for a moment. try again."),
+        (
+            ("did not detect any supported formats",),
+            "the node cannot read this service's audio format.",
+        ),
     ):
         if any(word in text for word in words):
             return f"could not load that track. {line}"
@@ -346,7 +360,8 @@ class Node:
             return False
         if identifier.lower().startswith(f"{BACKUP_PREFIX}:"):
             return False
-        return not self.sources or "soundcloud" in self.sources
+        have = set(self.sources)
+        return not have or "soundcloud" in have or "soundy" in have
 
     async def _request(self, identifier: str) -> dict:
         """One ``/v4/loadtracks`` call. Raises :class:`MusicError` on a bad answer."""
@@ -378,7 +393,12 @@ class Node:
         if kind in ("SEARCH", "search"):
             return [Track(item) for item in data or [] if isinstance(item, dict)]
         if kind in ("PLAYLIST", "playlist"):
-            return Playlist(data or {})
+            playlist = Playlist(data or {})
+            # several sources answer a search with a playlist (soundy returns up
+            # to ten tracks that way). A search is a list of picks, not a queue.
+            if any(identifier.lower().startswith(f"{prefix}:") for prefix in PREFIX_OF.values()):
+                return playlist.tracks
+            return playlist
         if kind in ("EMPTY", "empty"):
             return []
         raise MusicError(_load_error(data, identifier))
