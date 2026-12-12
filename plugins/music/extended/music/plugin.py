@@ -10,7 +10,9 @@ action guard in ``core/ratelimit_hook.py`` counts music traffic like any other.
 from __future__ import annotations
 
 import asyncio
+import time
 from functools import partial
+from types import SimpleNamespace
 
 import discord
 from discord.ext import commands
@@ -26,6 +28,10 @@ MAX_VOLUME = 150
 PAGE_SIZE = 10
 #: characters for the seek bar in ``.np``
 BAR_WIDTH = 12
+#: results shown for a pick
+PICK_LIMIT = 10
+#: seconds a numbered list stays open
+PICK_SECONDS = 60.0
 
 
 # ---------------------------------------------------------------- formatting
@@ -152,13 +158,15 @@ class MusicMixin:
             return await ctx.warn(str(exc))
 
         if not results:
-            return await ctx.warn("no tracks for that search.")
-
-        player = await self._voice(ctx, node)
-        if player is None:
-            return
+            where = node.prefixed(text)
+            return await ctx.warn(
+                f"no tracks for `{where}`. if every song does this, check `.services`."
+            )
 
         if isinstance(results, Playlist):
+            player = await self._voice(ctx, node)
+            if player is None:
+                return
             for track in results.tracks:
                 player.queue.append(track)
             await ctx.approve(
@@ -169,6 +177,13 @@ class MusicMixin:
                 await player.play(player.queue.pop(0))
             return
 
+        if len(results) > 1:
+            return await self._offer(ctx, results, text)
+
+        player = await self._voice(ctx, node)
+        if player is None:
+            return
+
         track = results[0]
         if not player.playing and not player.paused:
             await player.play(track)
@@ -176,6 +191,74 @@ class MusicMixin:
 
         player.queue.append(track)
         await ctx.approve(f"queued {label(track)} · {len(player.queue)} waiting")
+
+    # ------------------------------------------------------------ picks
+    def _picks(self) -> dict:
+        """The open numbered lists, keyed by (channel id, author id)."""
+        state = self._state()
+        picks = state.get("picks")
+        if not isinstance(picks, dict):
+            picks = state["picks"] = {}
+        return picks
+
+    async def _offer(self, ctx, tracks, query: str) -> None:
+        """Number the results and wait for a bare number."""
+        shown = list(tracks[:PICK_LIMIT])
+        lines = [f"### results · {discord.utils.escape_markdown(query)[:60]}"]
+        for index, track in enumerate(shown, start=1):
+            lines.append(f"`{index:02d}` {label(track)} · `{mmss(getattr(track, 'length', 0))}`")
+        lines.append(f"-# send a number 1-{len(shown)}")
+        await ctx.send("\n".join(lines))
+        self._picks()[(getattr(ctx.channel, "id", 0), getattr(ctx.author, "id", 0))] = {
+            "tracks": shown,
+            "at": time.monotonic(),
+        }
+
+    @commands.Cog.listener()
+    async def on_message(self, message):
+        """A bare number picks from the list ``.play`` just showed."""
+        try:
+            await self._pick(message)
+        except Exception as exc:  # noqa: BLE001 - a listener must not raise
+            print(f"[MUSIC] pick failed: {type(exc).__name__}: {exc}")
+
+    async def _pick(self, message) -> None:
+        text = str(getattr(message, "content", "") or "").strip()
+        if not text.isdigit():
+            return
+        author = getattr(message, "author", None)
+        channel = getattr(message, "channel", None)
+        if author is None or channel is None:
+            return
+        key = (getattr(channel, "id", 0), getattr(author, "id", 0))
+        pending = self._picks().get(key)
+        if pending is None:
+            return
+        if time.monotonic() - float(pending.get("at") or 0.0) > PICK_SECONDS:
+            self._picks().pop(key, None)
+            return await channel.send("that list is old. send `.play` again.")
+        tracks = list(pending.get("tracks") or [])
+        number = int(text)
+        if not 1 <= number <= len(tracks):
+            return await channel.send(f"pick 1-{len(tracks)}.")
+        self._picks().pop(key, None)
+        await self._play_pick(channel, author, getattr(message, "guild", None), tracks[number - 1])
+
+    async def _play_pick(self, channel, author, guild, track) -> None:
+        """Play one chosen result, joining the author's channel when needed."""
+        ctx = SimpleNamespace(author=author, channel=channel, guild=guild)
+        ctx.send = ctx.warn = ctx.approve = channel.send
+        node = await self._ensure(ctx)
+        if node is None:
+            return
+        player = await self._voice(ctx, node)
+        if player is None:
+            return
+        if not player.playing and not player.paused:
+            await player.play(track)
+            return await channel.send(f"now playing {label(track)} · `{mmss(track.length)}`")
+        player.queue.append(track)
+        await channel.send(f"queued {label(track)} · {len(player.queue)} waiting")
 
     @commands.command(name="vjoin", aliases=["joinvc"])
     async def vjoin(self, ctx):
@@ -366,6 +449,9 @@ class MusicMixin:
         prefix = getattr(node, "prefix", "") or ""
         lines = ["### services"]
         lines.append(" · ".join(f"`{name}`" for name in have) if have else "the node did not list its sources")
+        plugins = list(getattr(node, "plugins", []) or [])
+        if plugins:
+            lines.append("plugins · " + " · ".join(f"`{name}`" for name in plugins))
         if prefix:
             lines.append(f"searching · **{prefix}** · `{PREFIX_OF.get(prefix, prefix)}:<query>`")
         else:
