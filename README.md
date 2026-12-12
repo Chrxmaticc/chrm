@@ -9,7 +9,7 @@ commands, so `discord.py-self` does not need a local audio library.
 
 Before the first music command the bot sends a warning:
 
-> you sure u wanna use this? your mic needs to be on. you can use your own
+> you sure u wanna use this? your mic needs to be on, you can use your own
 > lavalink, or use ours. also: streaming unlicensed or leaked music will get ya
 > banned from chrm.
 
@@ -43,8 +43,15 @@ Two ways to give it one, checked in this order:
 
 1. **your own** — set `LAVALINK_URI` and `LAVALINK_PASSWORD` in `.env`, or
    `settings.music.uri` / `settings.music.password` from the dashboard. This is
-   the option for Render, where there is no java. The node needs the LavaSrc
-   plugin for deezer:
+   the option for Render, where there is no java.
+
+   Ours is [chrm-lavalink](https://github.com/Chrxmaticc/chrm-lavalink): a
+   Dockerfile, a Render blueprint and the LavaSrc plugin, ready to deploy. Deploy
+   it on Render, paste your deezer keys there, then put its URL here as
+   `LAVALINK_URI` and the password Render generated as `LAVALINK_PASSWORD`. It
+   searches deezer by default, falls back to soundcloud, and has no youtube.
+
+   Your own node needs the same plugin for deezer:
 
    ```yaml
    lavalink:
