@@ -78,6 +78,18 @@ class MusicError(Exception):
     """A problem the user has to fix. ``str(error)`` is safe to show in chat."""
 
 
+def _plain_cause(cause: str) -> str:
+    """``java.io.IOException: 429`` -> ``429``; a line with no class name is kept."""
+    text = (cause or "").strip()
+    if not text:
+        return ""
+    line = text.splitlines()[0].strip()
+    head, sep, tail = line.partition(": ")
+    if sep and tail and head.endswith(("Exception", "Error", "Throwable")):
+        return tail.strip()
+    return line
+
+
 def _load_error(data, identifier: str = "") -> str:
     """A line for a failed load.
 
@@ -90,6 +102,8 @@ def _load_error(data, identifier: str = "") -> str:
         print(f"[MUSIC] load error for {identifier!r}: {json.dumps(block)[:400]}")
     except (TypeError, ValueError):
         print(f"[MUSIC] load error for {identifier!r}: {block}")
+    if not block:
+        return "could not load that track. the node gave an empty answer. try again."
     bits = [str(block.get(key) or "") for key in ("message", "cause")]
     exception = block.get("exception")
     if isinstance(exception, dict):
@@ -107,6 +121,12 @@ def _load_error(data, identifier: str = "") -> str:
     ):
         if any(word in text for word in words):
             return f"could not load that track. {line}"
+    cause = str(block.get("cause") or "").strip()
+    if not cause and isinstance(exception, dict):
+        cause = str(exception.get("cause") or "").strip()
+    plain = _plain_cause(cause)
+    if plain and "something went wrong" not in plain.lower():
+        return f"could not load that track: {plain[:140]}"
     raw = str(block.get("message") or "").strip()
     if raw and "something went wrong" not in raw.lower():
         return f"could not load that track: {raw[:140]}"
@@ -267,7 +287,7 @@ class Node:
         for attempt in (0, 1):
             payload = await self._request(identifier)
             kind = str(payload.get("loadType") or "").lower()
-            if kind not in ("error", "empty") or attempt:
+            if kind not in ("error", "empty", "") or attempt:
                 break
             await asyncio.sleep(RETRY_DELAY)
         return self._parse(payload, identifier)
