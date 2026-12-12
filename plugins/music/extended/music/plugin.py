@@ -18,7 +18,7 @@ from discord.ext import commands
 from core import api
 
 from . import node as nodes
-from .lavalink import Playlist, Player
+from .lavalink import PREFIX_OF, Playlist, Player
 
 #: above 150% the node clips; discord itself allows 0-200
 MAX_VOLUME = 150
@@ -346,6 +346,24 @@ class MusicMixin:
             return await ctx.approve("loop off.")
         await ctx.approve(f"looping the {player.mode}.")
 
+    @commands.command(name="services", aliases=["sources"])
+    async def services(self, ctx):
+        """which services this node can search. usage: .services"""
+        node = await self._ensure(ctx)
+        if node is None:
+            return
+        have = list(getattr(node, "sources", []) or [])
+        prefix = getattr(node, "prefix", "") or ""
+        lines = ["### services"]
+        lines.append(" · ".join(f"`{name}`" for name in have) if have else "the node did not list its sources")
+        if prefix:
+            lines.append(f"searching · **{prefix}** · `{PREFIX_OF.get(prefix, prefix)}:<query>`")
+        else:
+            lines.append("searching · nothing we know · send a link instead")
+        lines.append("-# another one for one search: `.play spsearch: ocean drive`")
+        lines.append("-# more services: set them up on your node, then `.music`")
+        await ctx.send("\n".join(lines))
+
     @commands.command(name="music", aliases=["lavalink"])
     async def music(self, ctx):
         """which node is in use, and how to set yours. usage: .music"""
@@ -365,6 +383,13 @@ class MusicMixin:
         else:
             lines.append(f"your node · `{configured[0]}`")
 
+        node = state.get("node") if state.get("ready") else None
+        source = state.get("source") or getattr(node, "prefix", "") or ""
+        if source:
+            lines.append(f"search · **{source}** · `{PREFIX_OF.get(source, source)}:<query>`")
+        else:
+            lines.append("search · nothing usable yet. `.services` lists what the node has")
+
         player = self._player(ctx)
         if player is not None:
             channel = getattr(player, "channel", None)
@@ -375,5 +400,5 @@ class MusicMixin:
 
         if not state.get("ready") and configured is None:
             lines.append("-# with no node set and `java` on the host, we download and run one ourselves")
-        lines.append("-# `.play` `.pause` `.resume` `.skip` `.stop` `.queue` `.np` `.volume` `.loop` `.leave` `.vjoin`")
+        lines.append("-# `.play` `.pause` `.resume` `.skip` `.stop` `.queue` `.np` `.volume` `.loop` `.leave` `.vjoin` `.services`")
         await ctx.send("\n".join(lines))
