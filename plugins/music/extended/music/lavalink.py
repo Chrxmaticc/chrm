@@ -88,6 +88,31 @@ KNOWN_PREFIXES = tuple(PREFIX_OF.values()) + (
 )
 
 
+#: soundy ends its load errors with ``soundy={json}``, and the ``code`` in it
+#: says why the track cannot play. Each one gets a sentence and a next step.
+SOUNDY_ERRORS = {
+    "SOUNDCLOUD_DRM": (
+        "soundcloud sends this track encrypted, so no node can play it. "
+        "try another upload of the same song, or another service."
+    ),
+    "SOUNDCLOUD_PREVIEW": (
+        "soundcloud has only a 30-second preview of this track. "
+        "try another upload of the same song."
+    ),
+    "SOUNDCLOUD_BLOCKED": (
+        "soundcloud blocks this track in the node's country. "
+        "try another song, or a node in another country."
+    ),
+    "SOUNDCLOUD_NOT_STREAMABLE": (
+        "the uploader marked this track as not streamable. "
+        "try another upload of the same song."
+    ),
+    "SOUNDCLOUD_NO_STREAM": (
+        "soundcloud has no playable audio for this track. "
+        "try another upload of the same song."
+    ),
+}
+
 #: mobile hosts that a source manager may not match. A phone share gives
 #: ``m.soundcloud.com``, and lavalink only knows the main host.
 MOBILE_HOSTS = {
@@ -121,6 +146,65 @@ def _plain_host(text: str) -> str:
             text = text[:start] + plain + text[start + len(mobile):]
             low = text.lower()
     return text
+
+
+def _all_text(block) -> str:
+    """Every string inside a load error, in order, as one block of text.
+
+    The reason can sit in ``message``, ``cause``, ``causeStackTrace`` or inside
+    ``exception``, and soundy puts its json at the end of one of them. Reading
+    them all means no guess about which field the node used.
+    """
+    parts = []
+
+    def walk(value, depth):
+        if depth > 4 or len(parts) > 60:
+            return
+        if isinstance(value, str):
+            parts.append(value)
+        elif isinstance(value, dict):
+            for item in value.values():
+                walk(item, depth + 1)
+        elif isinstance(value, list):
+            for item in value[:20]:
+                walk(item, depth + 1)
+
+    walk(block, 0)
+    return "\n".join(parts)
+
+
+def _soundy_error(text: str) -> str:
+    """``... soundy={"code":"SOUNDCLOUD_DRM"}`` -> a sentence for the person.
+
+    soundy adds that json on the last line of the fault, and it is the only part
+    that says why. The code becomes plain words, and the track name goes in when
+    the json has it. ``""`` when there is no code we know.
+    """
+    marker = "soundy="
+    start = (text or "").rfind(marker)
+    if start < 0:
+        return ""
+    rest = text[start + len(marker):]
+    line = rest.splitlines()[0] if rest else ""
+    begin, end = line.find("{"), line.rfind("}")
+    if begin < 0 or end <= begin:
+        return ""
+    try:
+        block = json.loads(line[begin:end + 1])
+    except ValueError:
+        return ""
+    if not isinstance(block, dict):
+        return ""
+    why = SOUNDY_ERRORS.get(str(block.get("code") or "").strip().upper())
+    if not why:
+        return ""
+    title = str(block.get("title") or "").strip()
+    author = str(block.get("author") or "").strip()
+    if title and author:
+        return f"could not load **{title}** by **{author}**. {why}"
+    if title:
+        return f"could not load **{title}**. {why}"
+    return f"could not load that track. {why}"
 
 
 def _deep_cause(block: dict) -> str:
@@ -162,6 +246,11 @@ def _load_error(data, identifier: str = "") -> str:
     if not block:
         return "could not load that track. the node gave an empty answer. try again."
     exception = block.get("exception")
+    flat = _all_text(block)
+    # soundy names the reason in words a person can use, so it goes first
+    why = _soundy_error(flat)
+    if why:
+        return why
     bits = [str(block.get(key) or "") for key in ("message", "cause")]
     if isinstance(exception, dict):
         bits.extend(str(exception.get(key) or "") for key in ("message", "cause"))
@@ -529,7 +618,12 @@ class Node:
         elif kind == "TrackEndEvent":
             await player._on_track_end(str(payload.get("reason") or ""))
         elif kind == "TrackExceptionEvent":
-            print(f"[MUSIC] track error in {payload.get('guildId')}: {payload.get('exception')}")
+            exception = payload.get("exception") or {}
+            print(f"[MUSIC] track error in {payload.get('guildId')}: {exception}")
+            # a track can load and then fail to play; soundy names that too
+            why = _soundy_error(_all_text(exception))
+            if why:
+                await player.notify(why)
             await player._on_track_end("exception")
         elif kind == "TrackStuckEvent":
             await player._on_track_end("stuck")
@@ -735,6 +829,16 @@ class Player(discord.VoiceProtocol):
         if self.node is None:
             raise MusicError("this player has no node.")
         await self.node.send({**payload, "guildId": str(self.guild_id)})
+
+    async def notify(self, line: str) -> None:
+        """Say one line in the voice channel's chat. A refused send is not a crash."""
+        send = getattr(self.channel, "send", None)
+        if send is None:
+            return
+        try:
+            await send(f"-# {line}")
+        except Exception as exc:  # noqa: BLE001 - no permission, deleted channel
+            print(f"[MUSIC] could not send the track error: {type(exc).__name__}: {exc}")
 
     # ------------------------------------------------------------ node callbacks
     def _on_player_update(self, state: dict) -> None:
