@@ -452,6 +452,8 @@ class MusicMixin:
         plugins = list(getattr(node, "plugins", []) or [])
         if plugins:
             lines.append("plugins · " + " · ".join(f"`{name}`" for name in plugins))
+        if "soundcloud" in have and not any("soundy" in name.lower() for name in plugins):
+            lines.append("-# no soundy plugin: soundcloud cannot play. redeploy the node")
         if prefix:
             lines.append(f"searching · **{prefix}** · `{PREFIX_OF.get(prefix, prefix)}:<query>`")
         else:
