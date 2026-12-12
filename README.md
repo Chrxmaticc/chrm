@@ -103,6 +103,10 @@ Two ways to give it one, checked in this order:
    `MUSIC_LOCAL_NODE=0` turns that off. That folder holds a ~50 MB jar, the
    generated password and the node log, so do not commit it.
 
+After a search with several results, the bot lists up to ten with numbers. Send the
+number (for example `2`) in the same channel to pick one; the list stays open for
+a minute. A number outside the list gets the range back.
+
 Commands: `.play`, `.vjoin`, `.pause`, `.resume`, `.skip`, `.stop`, `.queue`,
 `.np`, `.volume`, `.loop`, `.leave`, `.services`, `.music`. (`.join` belongs to
 the party cog.)
