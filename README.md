@@ -49,6 +49,14 @@ soundy is not on a maven that lavalink can download from, so it must not go unde
 of your own needs the jar in `plugins/` too. The release is
 `https://github.com/lpaiu-cs/soundy-plugin/releases`.
 
+When soundcloud cannot play a track (encrypted, a 30-second preview, blocked in
+the node's country, or no stream), the node ends the fault with
+`soundy={"code":...}`, and the bot turns that code into one sentence in chat:
+what is wrong with that track, and what to try. The same line comes when a track
+starts and then fails. `SOUNDCLOUD_DRM`, `SOUNDCLOUD_PREVIEW`,
+`SOUNDCLOUD_BLOCKED`, `SOUNDCLOUD_NOT_STREAMABLE` and `SOUNDCLOUD_NO_STREAM` are
+the five it knows; anything else falls back to the node's own words.
+
 The bot does not assume any of this: it reads the node's `/v4/info` and uses the
 first source from your list that the node actually reports. That is why a node
 you set up yourself works as well as ours. `.services` prints what it found, and
