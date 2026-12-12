@@ -88,6 +88,14 @@ KNOWN_PREFIXES = tuple(PREFIX_OF.values()) + (
 )
 
 
+#: mobile hosts that a source manager may not match. A phone share gives
+#: ``m.soundcloud.com``, and lavalink only knows the main host.
+MOBILE_HOSTS = {
+    "m.soundcloud.com": "soundcloud.com",
+    "m.deezer.com": "deezer.com",
+}
+
+
 class MusicError(Exception):
     """A problem the user has to fix. ``str(error)`` is safe to show in chat."""
 
@@ -102,6 +110,17 @@ def _plain_cause(cause: str) -> str:
     if sep and tail and head.endswith(("Exception", "Error", "Throwable")):
         return tail.strip()
     return line
+
+
+def _plain_host(text: str) -> str:
+    """``https://m.soundcloud.com/x`` -> ``https://soundcloud.com/x``."""
+    low = text.lower()
+    for mobile, plain in MOBILE_HOSTS.items():
+        if mobile in low:
+            start = low.index(mobile)
+            text = text[:start] + plain + text[start + len(mobile):]
+            low = text.lower()
+    return text
 
 
 def _deep_cause(block: dict) -> str:
@@ -310,6 +329,7 @@ class Node:
         text = (query or "").strip()
         if not text:
             return text
+        text = _plain_host(text)
         low = text.lower()
         for prefix in KNOWN_PREFIXES:
             if low.startswith(f"{prefix}:"):
