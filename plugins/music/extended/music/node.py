@@ -12,7 +12,10 @@ ways to get a node, checked in this order:
    with a generated password and the LavaSrc plugin, and runs it on a free local
    port. ``MUSIC_LOCAL_NODE=0`` turns it off and nothing is downloaded.
 
-Deezer is the default: it plays the audio itself, with no mirror. Spotify and
+SoundCloud is the default, because it needs no key on any node. Deezer plays its
+own audio, but it needs the ``arl`` cookie of a logged-in deezer account; that
+cookie is HttpOnly, so only a browser's devtools can read it. Set ``DEEZER_ARL``
+(or put it in the node's ``application.yml``) to turn deezer on. Spotify and
 Apple Music have no audio of their own -- LavaSrc mirrors them onto a direct
 source -- so ``MUSIC_SOURCES`` turns them on for links and searches. There is no
 youtube path at all: not in the search, not in the plugin list.
@@ -56,8 +59,8 @@ JAR_URL = "https://github.com/lavalink-devs/Lavalink/releases/latest/download/La
 LAVASRC_DEPENDENCY = "com.github.topi314.lavasrc:lavasrc-plugin:4.8.3"
 LAVASRC_REPOSITORY = "https://maven.lavalink.dev/releases"
 
-#: what we search when the person did not say
-DEFAULT_SOURCES = "deezer"
+#: what we search when the person did not say. soundcloud needs no key anywhere
+DEFAULT_SOURCES = "soundcloud"
 
 #: a keyed source needs these in ``plugins.lavasrc`` before it will start
 REQUIRED_KEYS = {
@@ -194,7 +197,7 @@ def _password() -> str:
     return value
 
 
-def application_yml(password: str, port: int, sources=("deezer",), creds=None) -> str:
+def application_yml(password: str, port: int, sources=("soundcloud",), creds=None) -> str:
     """Our node's config: LavaSrc for ``sources``, and no youtube anywhere.
 
     A source only goes in when its keys are present, because a half-configured
@@ -329,7 +332,7 @@ async def start_local(bot=None):
         else:
             print(f"[MUSIC] our node leaves {name} off: no key for it here")
     if not usable:
-        print("[MUSIC] no source with keys: searches fall back to soundcloud")
+        print("[MUSIC] no source with keys: searches use soundcloud")
 
     password = _password()
     port = _free_port()
