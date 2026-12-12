@@ -33,6 +33,8 @@ import discord
 
 #: how long to wait for Lavalink's ``ready`` frame
 READY_TIMEOUT = 15.0
+#: seconds before the one retry of a failed lookup
+RETRY_DELAY = 0.8
 #: seconds between reconnect attempts, in order
 RECONNECT_DELAYS = (1.0, 3.0, 9.0)
 #: Lavalink wants a client name in the handshake
@@ -74,6 +76,41 @@ KNOWN_PREFIXES = tuple(PREFIX_OF.values()) + (
 
 class MusicError(Exception):
     """A problem the user has to fix. ``str(error)`` is safe to show in chat."""
+
+
+def _load_error(data, identifier: str = "") -> str:
+    """A line for a failed load.
+
+    Lavalink often says only "something went wrong while looking up the track"
+    and puts the reason in ``cause``. The reason is printed whole, and the common
+    ones become a sentence a person can act on.
+    """
+    block = data if isinstance(data, dict) else {}
+    try:
+        print(f"[MUSIC] load error for {identifier!r}: {json.dumps(block)[:400]}")
+    except (TypeError, ValueError):
+        print(f"[MUSIC] load error for {identifier!r}: {block}")
+    bits = [str(block.get(key) or "") for key in ("message", "cause")]
+    exception = block.get("exception")
+    if isinstance(exception, dict):
+        bits.extend(str(exception.get(key) or "") for key in ("message", "cause"))
+    text = " ".join(bits).lower()
+    for words, line in (
+        (
+            ("429", "too many requests", "rate limit"),
+            "the service is limiting the node. wait a minute, then try again.",
+        ),
+        (("timed out", "timeout"), "the service answered too slowly. try again."),
+        (("404", "no tracks", "not found"), "the service does not have that track."),
+        (("401", "403", "invalid client", "unauthorized"), "the node could not sign in to the service."),
+        (("500", "502", "503", "504", "unavailable"), "the service is down for a moment. try again."),
+    ):
+        if any(word in text for word in words):
+            return f"could not load that track. {line}"
+    raw = str(block.get("message") or "").strip()
+    if raw and "something went wrong" not in raw.lower():
+        return f"could not load that track: {raw[:140]}"
+    return "could not load that track. the node did not say why. read its log."
 
 
 class Track:
@@ -220,11 +257,27 @@ class Node:
 
     # ------------------------------------------------------------ rest
     async def load(self, query: str):
-        """Search, or resolve a link. Returns ``[Track]``, :class:`Playlist` or ``[]``."""
+        """Search, or resolve a link. Returns ``[Track]``, :class:`Playlist` or ``[]``.
+
+        An error or an empty answer is asked once more. These lookups fail now and
+        then for no reason -- a rate limit, a slow api -- and the second ask works.
+        """
+        identifier = self.prefixed(query)
+        payload = {}
+        for attempt in (0, 1):
+            payload = await self._request(identifier)
+            kind = str(payload.get("loadType") or "").lower()
+            if kind not in ("error", "empty") or attempt:
+                break
+            await asyncio.sleep(RETRY_DELAY)
+        return self._parse(payload, identifier)
+
+    async def _request(self, identifier: str) -> dict:
+        """One ``/v4/loadtracks`` call. Raises :class:`MusicError` on a bad answer."""
         try:
             async with self._http().get(
                 f"{self.uri}/v4/loadtracks",
-                params={"identifier": self.prefixed(query)},
+                params={"identifier": identifier},
                 headers=self.headers,
             ) as resp:
                 if resp.status == 401:
@@ -238,7 +291,9 @@ class Node:
             raise MusicError("the node did not answer the search in time.") from None
         except Exception as exc:  # noqa: BLE001 - dns, tls, refused
             raise MusicError(f"could not reach the node: {type(exc).__name__}: {exc}") from None
+        return payload if isinstance(payload, dict) else {}
 
+    def _parse(self, payload: dict, identifier: str = ""):
         kind = str(payload.get("loadType") or "")
         data = payload.get("data")
         if kind in ("TRACK", "track"):
@@ -250,10 +305,7 @@ class Node:
             return Playlist(data or {})
         if kind in ("EMPTY", "empty"):
             return []
-        message = "could not load that track"
-        if isinstance(data, dict) and data.get("message"):
-            message = f"{message}: {data['message']}"
-        raise MusicError(message)
+        raise MusicError(_load_error(data, identifier))
 
     # ------------------------------------------------------------ socket
     async def connect(self, client) -> "Node":
