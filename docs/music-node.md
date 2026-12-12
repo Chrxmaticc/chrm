@@ -8,10 +8,13 @@ Two ways to give the bot a Lavalink node, checked in this order:
    work there.
 
    Ours is [chrm-lavalink](https://github.com/Chrxmaticc/chrm-lavalink): a
-   Dockerfile, a port and the LavaSrc plugin, ready to deploy. Deploy it on
-   Railway, then put its URL here as `LAVALINK_URI` and the password as
-   `LAVALINK_PASSWORD`. It searches soundcloud by default, has deezer ready for
-   when you add an `arl`, and has no youtube.
+   Dockerfile, a port and the LavaSrc plugin, ready to deploy. Run it on a host
+   that keeps UDP and does not sleep. Fly.io Free plan ($5 of use a month, a
+   512 MB machine is $3.69) and Oracle Cloud Always Free ($0 for a VM) both do.
+   Railway keeps UDP, but a free service sleeps after 5 to 10 minutes, so the
+   music stops; use it for a test only. Then put the node URL here as
+   `LAVALINK_URI` and the password as `LAVALINK_PASSWORD`. It searches soundcloud
+   by default, has deezer ready for when you add an `arl`, and has no youtube.
 
    Ports: an https node is on **443**, a plain node is on **2333**. A URL with no
    port gets the right one by itself. `https://node.example` uses 443, and
