@@ -56,6 +56,10 @@ Two ways to give it one, checked in this order:
    `LAVALINK_PASSWORD`. It searches soundcloud by default, has deezer ready for
    when you add an `arl`, and has no youtube.
 
+   Ports: an https node is on **443**, a plain node is on **2333**. A URL with no
+   port gets the right one by itself. `https://node.example` uses 443, and
+   `http://node.example` or just `node.example` uses 2333.
+
    Your own node needs the same plugin for deezer (soundcloud needs no plugin):
 
    ```yaml

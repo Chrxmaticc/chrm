@@ -74,7 +74,11 @@ SOURCE_ENV = {
     "spotify": ("SPOTIFY_CLIENT_ID", "SPOTIFY_CLIENT_SECRET"),
 }
 
-DEFAULT_PORT = 2333
+#: lavalink's own port when there is no TLS
+PLAIN_PORT = 2333
+#: the public port when the node is behind TLS (Render does this for you)
+SECURE_PORT = 443
+DEFAULT_PORT = PLAIN_PORT
 START_TIMEOUT = 90.0
 
 #: the one local node, shared by every bot instance in this process
@@ -96,14 +100,37 @@ def _block(bot) -> dict:
     return block if isinstance(block, dict) else {}
 
 
+#: the port to add when a link does not name one
+PORT_OF_SCHEME = {"https": SECURE_PORT, "http": PLAIN_PORT}
+
+
+def _has_port(host: str) -> bool:
+    """True when the host part already ends in a port. Handles ``[::1]``."""
+    if host.startswith("["):
+        return "]:" in host
+    return ":" in host
+
+
 def normalize_uri(raw: str) -> str:
-    """``host:2333`` -> ``http://host:2333``; a trailing slash is dropped."""
+    """``host`` -> ``http://host:2333``; a trailing slash is dropped.
+
+    A link with no port gets the usual one for its scheme: **443** for https,
+    which is what Render gives you, and **2333** for http, which is lavalink's
+    own default. So ``https://node.example`` opens the socket on 443, and
+    ``http://node.example`` opens it on 2333.
+    """
     text = (raw or "").strip().rstrip("/")
     if not text:
         return ""
     if "://" not in text:
         text = f"http://{text}"
-    return text
+    scheme, sep, rest = text.partition("://")
+    scheme = scheme.lower()
+    host, slash, path = rest.partition("/")
+    port = PORT_OF_SCHEME.get(scheme)
+    if port and not _has_port(host):
+        host = f"{host}:{port}"
+    return f"{scheme}{sep}{host}{slash}{path}"
 
 
 def from_config(bot):
