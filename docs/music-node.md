@@ -4,14 +4,14 @@ Two ways to give the bot a Lavalink node, checked in this order:
 
 1. **your own** — set `LAVALINK_URI` and `LAVALINK_PASSWORD` in `.env`, or
    `settings.music.uri` / `settings.music.password` from the dashboard. The host
-   must keep UDP: Railway, Fly.io or a VPS. Render drops UDP, so voice cannot
+   must keep UDP: Northflank, Fly.io or a VPS. Render drops UDP, so voice cannot
    work there.
 
    Ours is [chrm-lavalink](https://github.com/Chrxmaticc/chrm-lavalink): a
    Dockerfile, a port and the LavaSrc plugin, ready to deploy. Run it on a host
-   that keeps UDP and does not sleep. Fly.io Free plan ($5 of use a month, a
-   512 MB machine is $3.69) and Oracle Cloud Always Free ($0 for a VM) both do.
-   Railway keeps UDP, but a free service sleeps after 5 to 10 minutes, so the
+   that keeps UDP and does not sleep. Northflank Sandbox is free and always on;
+   the Fly.io Free plan gives $5 of use a month, and a 512 MB machine is $3.69 of
+   it. Railway keeps UDP, but a free service sleeps after 5 to 10 minutes, so the
    music stops; use it for a test only. Then put the node URL here as
    `LAVALINK_URI` and the password as `LAVALINK_PASSWORD`. It searches soundcloud
    by default, has deezer ready for when you add an `arl`, and has no youtube.
