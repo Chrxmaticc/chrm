@@ -10,6 +10,7 @@ action guard in ``core/ratelimit_hook.py`` counts music traffic like any other.
 from __future__ import annotations
 
 import asyncio
+import random
 import time
 from functools import partial
 from types import SimpleNamespace
@@ -41,6 +42,22 @@ def mmss(milliseconds) -> str:
     hours, rest = divmod(seconds, 3600)
     minutes, seconds = divmod(rest, 60)
     return f"{hours}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes}:{seconds:02d}"
+
+
+def parse_time(text: str) -> int | None:
+    """``90``, ``1:30`` or ``1:02:03`` -> milliseconds. None for anything else."""
+    token = str(text or "").strip().lower().removesuffix("s")
+    if not token:
+        return None
+    parts = token.split(":")
+    if len(parts) > 3:
+        return None
+    total = 0
+    for part in parts:
+        if not part.isdigit():
+            return None
+        total = total * 60 + int(part)
+    return total * 1000
 
 
 def bar(position: int, length: int) -> str:
@@ -362,6 +379,134 @@ class MusicMixin:
             return await ctx.warn(f"leave failed: {type(exc).__name__}: {exc}")
         await ctx.approve("left the voice channel.")
 
+    # ------------------------------------------------------------ queue edits
+    @commands.command(name="seek")
+    async def seek(self, ctx, *, where: str = ""):
+        """jump to a time in the track. usage: .seek 1:30"""
+        player = self._player(ctx)
+        if player is None:
+            return await ctx.warn("i am not in a voice channel.")
+        track = player.current
+        if track is None:
+            return await ctx.warn("nothing is playing.")
+        length = int(getattr(track, "length", 0) or 0)
+        if getattr(track, "is_stream", False) or not length:
+            return await ctx.warn("this one has no length to seek in.")
+        place = parse_time(where)
+        if place is None:
+            return await ctx.warn("usage: `.seek 1:30` · `.seek 90`")
+        place = max(0, min(place, length - 1000))
+        try:
+            await player._send({"op": "seek", "position": place})
+        except nodes.MusicError as exc:
+            return await ctx.warn(str(exc))
+        # keep the cached bar in step; the node also sends a fresh position
+        player._position = place
+        player._position_time = time.monotonic()
+        await ctx.approve(f"jumped to `{mmss(place)}` · `{mmss(length)}`")
+
+    @commands.command(name="remove", aliases=["rm"])
+    async def remove(self, ctx, *, where: str = ""):
+        """take one track out of the queue. usage: .remove 3"""
+        player = self._player(ctx)
+        if player is None:
+            return await ctx.warn("i am not in a voice channel.")
+        if not player.queue:
+            return await ctx.warn("the queue is empty.")
+        token = (where or "").strip()
+        if not token.isdigit():
+            return await ctx.warn("usage: `.remove 3` · `.queue` shows the numbers")
+        index = int(token) - 1
+        if not 0 <= index < len(player.queue):
+            return await ctx.warn(f"pick 1-{len(player.queue)}.")
+        gone = player.queue.pop(index)
+        await ctx.approve(f"removed {label(gone)} · {len(player.queue)} waiting")
+
+    @commands.command(name="clear")
+    async def clear(self, ctx):
+        """empty the queue, keep the current track. usage: .clear"""
+        player = self._player(ctx)
+        if player is None:
+            return await ctx.warn("i am not in a voice channel.")
+        if not player.queue:
+            return await ctx.warn("the queue is already empty.")
+        count = len(player.queue)
+        player.queue.clear()
+        await ctx.approve(f"cleared {count} tracks. the current one keeps playing.")
+
+    @commands.command(name="shuffle", aliases=["mix"])
+    async def shuffle(self, ctx):
+        """mix the queue. usage: .shuffle"""
+        player = self._player(ctx)
+        if player is None:
+            return await ctx.warn("i am not in a voice channel.")
+        if len(player.queue) < 2:
+            return await ctx.warn("two or more tracks are needed to mix.")
+        items = list(player.queue)
+        random.shuffle(items)
+        player.queue.clear()
+        player.queue.extend(items)
+        await ctx.approve(f"mixed {len(items)} tracks.")
+
+    @commands.command(name="move")
+    async def move(self, ctx, *, spots: str = ""):
+        """move a queued track. usage: .move 3 1"""
+        player = self._player(ctx)
+        if player is None:
+            return await ctx.warn("i am not in a voice channel.")
+        if not player.queue:
+            return await ctx.warn("the queue is empty.")
+        parts = (spots or "").replace("->", " ").replace(">", " ").split()
+        if len(parts) != 2 or not all(part.isdigit() for part in parts):
+            return await ctx.warn("usage: `.move 3 1` takes track 3 and puts it first")
+        start, end = int(parts[0]) - 1, int(parts[1]) - 1
+        total = len(player.queue)
+        if not 0 <= start < total or not 0 <= end < total:
+            return await ctx.warn(f"pick 1-{total}.")
+        if start == end:
+            return await ctx.warn("that is the same spot.")
+        track = player.queue.pop(start)
+        player.queue.insert(end, track)
+        await ctx.approve(f"moved {label(track)} to `{end + 1:02d}`.")
+
+    @commands.command(name="jump", aliases=["skipto"])
+    async def jump(self, ctx, *, where: str = ""):
+        """play a queued track now. usage: .jump 4"""
+        player = self._player(ctx)
+        if player is None:
+            return await ctx.warn("i am not in a voice channel.")
+        if not player.queue:
+            return await ctx.warn("the queue is empty.")
+        token = (where or "").strip()
+        if not token.isdigit():
+            return await ctx.warn("usage: `.jump 4` · `.queue` shows the numbers")
+        index = int(token) - 1
+        if not 0 <= index < len(player.queue):
+            return await ctx.warn(f"pick 1-{len(player.queue)}.")
+        dropped = index
+        track = player.queue[index]
+        del player.queue[:index + 1]
+        try:
+            await player.play(track)
+        except nodes.MusicError as exc:
+            return await ctx.warn(str(exc))
+        above = f" · dropped {dropped} above it" if dropped else ""
+        await ctx.approve(f"jumped to {label(track)}{above} · {len(player.queue)} waiting")
+
+    @commands.command(name="grab")
+    async def grab(self, ctx):
+        """the link for the current track. usage: .grab"""
+        player = self._player(ctx)
+        if player is None:
+            return await ctx.warn("i am not in a voice channel.")
+        track = player.current
+        if track is None:
+            return await ctx.warn("nothing is playing.")
+        lines = [f"### now playing\n{label(track)} · `{mmss(getattr(track, 'length', 0))}`"]
+        uri = str(getattr(track, "uri", "") or "")
+        lines.append(f"<{uri}>" if uri else "-# the node gave no link for this one")
+        await ctx.send("\n".join(lines))
+
     # ------------------------------------------------------------ state
     @commands.command(name="queue", aliases=["q"])
     async def queue(self, ctx, page: str = "1"):
@@ -519,5 +664,6 @@ class MusicMixin:
 
         if not state.get("ready") and configured is None:
             lines.append("-# with no node set and `java` on the host, we download and run one ourselves")
-        lines.append("-# `.play` `.pause` `.resume` `.skip` `.stop` `.queue` `.np` `.volume` `.loop` `.leave` `.vjoin` `.services`")
+        lines.append("-# `.play` `.pause` `.resume` `.skip` `.stop` `.queue` `.np` `.volume` `.loop`")
+        lines.append("-# `.seek` `.remove` `.clear` `.shuffle` `.move` `.jump` `.grab` `.leave` `.vjoin` `.services`")
         await ctx.send("\n".join(lines))
