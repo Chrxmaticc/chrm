@@ -60,6 +60,10 @@ PREFIX_OF = {
 #: arl cookie, which only a browser's devtools can read.
 FALLBACK_SOURCES = ("soundcloud", "deezer", "applemusic", "spotify", "yandexmusic")
 
+#: the backup search. Lavalink's own soundcloud source answers it, with no plugin
+#: and no key, so every node has it.
+BACKUP_PREFIX = "scsearch"
+
 #: a query that already says where to look, so it is left alone. Youtube is not
 #: in here on purpose: this bot never searches it.
 KNOWN_PREFIXES = tuple(PREFIX_OF.values()) + (
@@ -286,16 +290,35 @@ class Node:
 
         An error or an empty answer is asked once more. These lookups fail now and
         then for no reason -- a rate limit, a slow api -- and the second ask works.
+        A plain search that still gives nothing is asked once on soundcloud, the
+        one source every node has.
         """
         identifier = self.prefixed(query)
         payload = {}
         for attempt in (0, 1):
             payload = await self._request(identifier)
-            kind = str(payload.get("loadType") or "").lower()
-            if kind not in ("error", "empty", "") or attempt:
+            if not self._gave_nothing(payload) or attempt:
                 break
             await asyncio.sleep(RETRY_DELAY)
+        if self._gave_nothing(payload) and self._backup_fits(query, identifier):
+            backup = f"{BACKUP_PREFIX}:{query.strip()}"
+            print(f"[MUSIC] {identifier!r} gave nothing, asking {backup!r}")
+            payload, identifier = await self._request(backup), backup
         return self._parse(payload, identifier)
+
+    @staticmethod
+    def _gave_nothing(payload: dict) -> bool:
+        """True for an error, an empty answer, or no ``loadType`` at all."""
+        return str(payload.get("loadType") or "").lower() in ("error", "empty", "")
+
+    def _backup_fits(self, query: str, identifier: str) -> bool:
+        """A plain search can be asked on soundcloud, unless it just was."""
+        text = (query or "").strip()
+        if not text or "://" in text or text.lower().startswith("www."):
+            return False
+        if identifier.lower().startswith(f"{BACKUP_PREFIX}:"):
+            return False
+        return not self.sources or "soundcloud" in self.sources
 
     async def _request(self, identifier: str) -> dict:
         """One ``/v4/loadtracks`` call. Raises :class:`MusicError` on a bad answer."""
