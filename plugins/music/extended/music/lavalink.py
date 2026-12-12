@@ -258,6 +258,17 @@ class Node:
         info = self._info or {}
         return [str(name).lower() for name in info.get("sourceManagers") or [] if name]
 
+    @property
+    def plugins(self) -> list[str]:
+        """Plugin names the node reported, with versions."""
+        info = self._info or {}
+        names = []
+        for item in info.get("plugins") or []:
+            if isinstance(item, dict) and item.get("name"):
+                version = str(item.get("version") or "").strip()
+                names.append(f"{item.get('name')} {version}".strip())
+        return names
+
     async def info(self) -> dict:
         """``GET /v4/info``: version, source managers, plugins. Cached.
 
