@@ -237,9 +237,10 @@ def application_yml(password: str, port: int, sources=("soundcloud",), creds=Non
         if name in PREFIX_OF and name != "soundcloud" and _usable(name, keys)
     ]
 
-    providers = "\n".join(f'      - "{PREFIX_OF[name]}:%QUERY%"' for name in have)
-    providers = f"{providers}\n" if providers else ""
-    providers += '      - "scsearch:%QUERY%"'  # built in, needs no keys
+    # soundcloud is not here: lavalink's own source manager answers `scsearch:`,
+    # and the plugin's provider for it fails now and then.
+    listed = "\n".join(f'      - "{PREFIX_OF[name]}:%QUERY%"' for name in have)
+    providers = f"    providers:\n{listed}\n" if listed else "    providers: []\n"
 
     flags = "\n".join(
         f"      {name}: {'true' if name in have else 'false'}"
@@ -288,9 +289,7 @@ lavalink:
       local: false
 plugins:
   lavasrc:
-    providers:
-{providers}
-    sources:
+{providers}    sources:
 {flags}
 {extra}logging:
   level:
@@ -303,6 +302,7 @@ plugins:
 
 async def _download(url: str, path: str) -> int:
     """Stream ``url`` to ``path``. The shared api session times out at 10s."""
+
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=None)) as session:
         async with session.get(url) as resp:

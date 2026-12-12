@@ -37,6 +37,11 @@ You can only copy it from a browser's devtools: log in on deezer.com, press F12,
 open **Application** -> **Cookies**, and copy the `arl` row. No devtools, no
 deezer; soundcloud then does the work.
 
+Soundcloud search is lavalink's own source, not the LavaSrc plugin's: the plugin's
+`scsearch` provider failed now and then, so our node leaves it off. When a search
+from your first source gives nothing, the bot asks soundcloud once more with
+`scsearch:` as a backup.
+
 The bot does not assume any of this: it reads the node's `/v4/info` and uses the
 first source from your list that the node actually reports. That is why a node
 you set up yourself works as well as ours. `.services` prints what it found, and
@@ -71,7 +76,6 @@ Two ways to give it one, checked in this order:
      lavasrc:
        providers:
          - "dzsearch:%QUERY%"
-         - "scsearch:%QUERY%"
        sources:
          deezer: true
        deezer:
