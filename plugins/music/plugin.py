@@ -10,7 +10,8 @@ Sub-cogs (``extended/``):
     music   ``.play`` / ``.skip`` / ``.queue`` / ``.np`` / ``.volume`` ... the commands
     node    where the audio comes from: your node, or one started from here
 
-Deezer is the default source. There is no youtube path: ``node`` writes an
+SoundCloud is the default source: it needs no key. Deezer works too, if the node
+has an ``arl`` cookie. There is no youtube path: ``node`` writes an
 ``application.yml`` with ``youtube: false`` and the plugin list has no youtube
 entry, so the bot cannot fall back to it by accident.
 
