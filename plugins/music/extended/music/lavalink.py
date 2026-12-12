@@ -95,7 +95,8 @@ def _load_error(data, identifier: str = "") -> str:
 
     Lavalink often says only "something went wrong while looking up the track"
     and puts the reason in ``cause``. The reason is printed whole, and the common
-    ones become a sentence a person can act on.
+    ones become a sentence a person can act on. When nothing is usable, the raw
+    answer goes in the line, so the chat alone is enough to report the fault.
     """
     block = data if isinstance(data, dict) else {}
     try:
@@ -130,7 +131,11 @@ def _load_error(data, identifier: str = "") -> str:
     raw = str(block.get("message") or "").strip()
     if raw and "something went wrong" not in raw.lower():
         return f"could not load that track: {raw[:140]}"
-    return "could not load that track. the node did not say why. read its log."
+    try:
+        detail = json.dumps(block, separators=(",", ":"), sort_keys=True)
+    except (TypeError, ValueError):
+        detail = str(block)
+    return f"could not load that track. the node did not say why: {detail[:160]}"
 
 
 class Track:
