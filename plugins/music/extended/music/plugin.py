@@ -59,6 +59,17 @@ def label(track) -> str:
     return f"**{title}** — {author}" if author else f"**{title}**"
 
 
+def _older(version: str, want=(4, 2, 0)) -> bool:
+    """True when ``version`` is below ``want``; ``""`` and junk say False."""
+    if not str(version or "").strip():
+        return False
+    parts = []
+    for chunk in str(version or "").split(".")[:3]:
+        digits = "".join(char for char in chunk if char.isdigit())
+        parts.append(int(digits) if digits else 0)
+    return bool(parts) and tuple(parts) < tuple(want)
+
+
 def queue_length(queue) -> int:
     """Total runtime of everything waiting, in milliseconds."""
     total = 0
@@ -121,6 +132,8 @@ class MusicMixin:
             return await channel.connect(cls=partial(Player, node=node), self_deaf=False, timeout=30)
         except asyncio.TimeoutError:
             await ctx.warn("discord did not answer the voice connect. try again.")
+        except nodes.MusicError as exc:
+            await ctx.warn(str(exc))
         except discord.ClientException as exc:
             await ctx.warn(f"could not join: {discord.utils.escape_markdown(str(exc))}")
         except Exception as exc:  # noqa: BLE001 - permissions, rate limit, channel gone
@@ -454,6 +467,14 @@ class MusicMixin:
             lines.append("plugins · " + " · ".join(f"`{name}`" for name in plugins))
         if "soundcloud" in have and not any("soundy" in name.lower() for name in plugins):
             lines.append("-# no soundy plugin: soundcloud cannot play. redeploy the node")
+        version = getattr(node, "version", "") or ""
+        if version:
+            lines.append(f"node · lavalink **{version}**")
+            if _older(version):
+                lines.append(
+                    "-# node is older than 4.2.0: discord voice needs 4.2.0 or newer (DAVE). "
+                    "redeploy the node"
+                )
         if prefix:
             lines.append(f"searching · **{prefix}** · `{PREFIX_OF.get(prefix, prefix)}:<query>`")
         else:
