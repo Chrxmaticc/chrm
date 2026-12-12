@@ -37,9 +37,11 @@ You can only copy it from a browser's devtools: log in on deezer.com, press F12,
 open **Application** -> **Cookies**, and copy the `arl` row. No devtools, no
 deezer; soundcloud then does the work.
 
-Soundcloud search is lavalink's own source, not the LavaSrc plugin's: the plugin's
-`scsearch` provider failed now and then, so our node leaves it off. When a search
-from your first source gives nothing, the bot asks soundcloud once more with
+Soundcloud search goes to the **soundy** plugin on the node. Soundcloud now streams
+only a format that lavalink's own soundcloud source cannot read; soundy reads it.
+So `soundcloud: false` in the node config, and soundy answers `scsearch:` and
+soundcloud links. LavaSrc's `scsearch` provider stays off. When a search from
+your first source gives nothing, the bot asks soundcloud once more with
 `scsearch:` as a backup.
 
 The bot does not assume any of this: it reads the node's `/v4/info` and uses the
@@ -72,7 +74,14 @@ Two ways to give it one, checked in this order:
      plugins:
        - dependency: "com.github.topi314.lavasrc:lavasrc-plugin:4.8.3"
          repository: "https://maven.lavalink.dev/releases"
+       - dependency: "com.waris4ly.soundy:plugin:1.1.0"
+         repository: "https://maven.lavalink.dev/releases"
+     server:
+       sources:
+         soundcloud: false
    plugins:
+     soundy:
+       enabled: true
      lavasrc:
        providers:
          - "dzsearch:%QUERY%"
