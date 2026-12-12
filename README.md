@@ -44,6 +44,11 @@ soundcloud links. LavaSrc's `scsearch` provider stays off. When a search from
 your first source gives nothing, the bot asks soundcloud once more with
 `scsearch:` as a backup.
 
+soundy is not on a maven that lavalink can download from, so it must not go under
+`lavalink.plugins`. Our node's `Dockerfile` copies the jar into `plugins/`; a node
+of your own needs the jar in `plugins/` too. The release is
+`https://github.com/lpaiu-cs/soundy-plugin/releases`.
+
 The bot does not assume any of this: it reads the node's `/v4/info` and uses the
 first source from your list that the node actually reports. That is why a node
 you set up yourself works as well as ours. `.services` prints what it found, and
@@ -67,14 +72,13 @@ Two ways to give it one, checked in this order:
    port gets the right one by itself. `https://node.example` uses 443, and
    `http://node.example` or just `node.example` uses 2333.
 
-   Your own node needs the same plugin for deezer (soundcloud needs no plugin):
+   Your own node needs the soundy jar in `plugins/` (soundcloud) and LavaSrc for
+   deezer. Soundy is not on maven, so it does not go in the list below:
 
    ```yaml
    lavalink:
      plugins:
        - dependency: "com.github.topi314.lavasrc:lavasrc-plugin:4.8.3"
-         repository: "https://maven.lavalink.dev/releases"
-       - dependency: "com.waris4ly.soundy:plugin:1.1.0"
          repository: "https://maven.lavalink.dev/releases"
      server:
        sources:
@@ -97,11 +101,11 @@ Two ways to give it one, checked in this order:
    devtools, and the master key is `g4el58wc0zvf9na1`. Keep both on the node, not
    in this repo.
 2. **ours** — with neither set and `java` on the host, the plugin downloads
-   `Lavalink.jar` into `lavalink/`, writes an `application.yml` with a generated
-   password and the LavaSrc plugin, and runs it on a free local port. A source
-   whose keys are missing stays off, and the console says which env var it wants.
-   `MUSIC_LOCAL_NODE=0` turns that off. That folder holds a ~50 MB jar, the
-   generated password and the node log, so do not commit it.
+   `Lavalink.jar` and the soundy jar into `lavalink/`, writes an `application.yml`
+   with a generated password and the LavaSrc plugin, and runs it on a free local
+   port. A source whose keys are missing stays off, and the console says which
+   env var it wants. `MUSIC_LOCAL_NODE=0` turns that off. That folder holds a
+   ~50 MB jar, the generated password and the node log, so do not commit it.
 
 After a search with several results, the bot lists up to ten with numbers. Send the
 number (for example `2`) in the same channel to pick one; the list stays open for
