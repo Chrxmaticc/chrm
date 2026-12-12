@@ -53,9 +53,10 @@ PREFIX_OF = {
     "bandcamp": "bcsearch",
 }
 
-#: tried in this order when the person did not name a source. Deezer plays its
-#: own audio, so it is first; soundcloud needs no keys anywhere.
-FALLBACK_SOURCES = ("deezer", "applemusic", "spotify", "yandexmusic", "soundcloud")
+#: tried in this order when the person did not name a source. Soundcloud needs
+#: no key on any node, so it is first; the rest need keys, and deezer needs the
+#: arl cookie, which only a browser's devtools can read.
+FALLBACK_SOURCES = ("soundcloud", "deezer", "applemusic", "spotify", "yandexmusic")
 
 #: a query that already says where to look, so it is left alone. Youtube is not
 #: in here on purpose: this bot never searches it.
