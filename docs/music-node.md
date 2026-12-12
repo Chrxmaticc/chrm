@@ -4,8 +4,8 @@ Two ways to give the bot a Lavalink node, checked in this order:
 
 1. **your own** — set `LAVALINK_URI` and `LAVALINK_PASSWORD` in `.env`, or
    `settings.music.uri` / `settings.music.password` from the dashboard. The host
-   must keep UDP: Northflank, Fly.io or a VPS. Render drops UDP, so voice cannot
-   work there.
+   must keep UDP: Northflank, Fly.io, a VPS or your own PC. Render drops UDP, so
+   voice cannot work there.
 
    Ours is [chrm-lavalink](https://github.com/Chrxmaticc/chrm-lavalink): a
    Dockerfile, a port and the LavaSrc plugin, ready to deploy. Run it on a host
@@ -15,6 +15,12 @@ Two ways to give the bot a Lavalink node, checked in this order:
    music stops; use it for a test only. Then put the node URL here as
    `LAVALINK_URI` and the password as `LAVALINK_PASSWORD`. It searches soundcloud
    by default, has deezer ready for when you add an `arl`, and has no youtube.
+
+   No card and no host? Run the node on your own PC and put a free Cloudflare
+   quick tunnel in front of it: `cloudflared tunnel --url http://127.0.0.1:10000`
+   prints an `https://<words>.trycloudflare.com` URL. It needs no account. The
+   URL changes on every start, and the PC must stay on. Steps:
+   [docs/own-pc.md](https://github.com/Chrxmaticc/chrm-lavalink/blob/main/docs/own-pc.md).
 
    Ports: an https node is on **443**, a plain node is on **2333**. A URL with no
    port gets the right one by itself. `https://node.example` uses 443, and

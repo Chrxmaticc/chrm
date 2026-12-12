@@ -23,7 +23,7 @@ Railway, Fly.io and a VPS work.
 | --- | --- |
 | [docs/music.md](docs/music.md) | sources, keys, soundcloud through soundy, the error codes |
 | [docs/music-voice.md](docs/music-voice.md) | DAVE, REST, the warning icon, the 500, UDP |
-| [docs/music-node.md](docs/music-node.md) | your node or ours, ports, the render check |
+| [docs/music-node.md](docs/music-node.md) | your node or ours, ports, your PC and a free tunnel |
 
 After a search with several results, the bot lists up to ten with numbers. Send the
 number (for example `2`) in the same channel to pick one; the list stays open for
