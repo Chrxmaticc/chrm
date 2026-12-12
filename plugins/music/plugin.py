@@ -36,6 +36,10 @@ HELP_LINES = [
     ("pause / resume", "hold the track, then continue it"),
     ("skip / stop", "next track, or stop and clear the queue"),
     ("queue [page] / np", "what is waiting, and what is playing"),
+    ("seek <time>", "jump inside the track, for example `.seek 1:30`"),
+    ("remove <n> / clear / shuffle", "take one out, empty the queue, or mix it"),
+    ("move <from> <to> / jump <n>", "reorder the queue, or play one of it now"),
+    ("grab", "the link for the track that is playing"),
     ("volume [0-150] / loop off|track|queue", "loudness and repeat"),
     ("leave", "drop out of the voice channel"),
     ("services", "which services the node can search, and the one in use"),
@@ -46,6 +50,8 @@ HELP_KEYS = {
     name: "music"
     for name in (
         "music", "lavalink", "play", "song", "queue", "np", "nowplaying",
+        "seek", "remove", "rm", "clear", "shuffle", "mix", "move", "jump",
+        "skipto", "grab",
         "volume", "loop", "skip", "pause", "resume", "services", "sources",
     )
 }
