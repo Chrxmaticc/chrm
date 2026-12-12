@@ -110,7 +110,9 @@ class MusicMixin:
             await ctx.warn("you are not in a voice channel.")
             return None
         try:
-            return await channel.connect(cls=partial(Player, node=node), self_deaf=True, timeout=30)
+            # no self_deaf: this account is the person using it, and deafen hides
+            # their own mic icon
+            return await channel.connect(cls=partial(Player, node=node), self_deaf=False, timeout=30)
         except asyncio.TimeoutError:
             await ctx.warn("discord did not answer the voice connect. try again.")
         except discord.ClientException as exc:
@@ -135,9 +137,13 @@ class MusicMixin:
         node = await self._ensure(ctx)
         if node is None:
             return
-        player = await self._voice(ctx, node)
-        if player is None:
-            return
+
+        # the join waits for the lookup: a bad search must not pull the account
+        # out of the voice channel it is already in
+        if self._player(ctx) is None:
+            channel = getattr(getattr(ctx.author, "voice", None), "channel", None)
+            if channel is None:
+                return await ctx.warn("you are not in a voice channel.")
 
         try:
             async with ctx.typing():
@@ -147,6 +153,10 @@ class MusicMixin:
 
         if not results:
             return await ctx.warn("no tracks for that search.")
+
+        player = await self._voice(ctx, node)
+        if player is None:
+            return
 
         if isinstance(results, Playlist):
             for track in results.tracks:

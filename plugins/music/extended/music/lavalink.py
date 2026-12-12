@@ -94,6 +94,29 @@ def _plain_cause(cause: str) -> str:
     return line
 
 
+def _deep_cause(block: dict) -> str:
+    """The last ``Caused by:`` line in the stack traces, or ``""``.
+
+    Lavalink wraps every lookup fault in the same sentence, and the reason worth
+    reading is at the bottom of ``causeStackTrace``: a status code, a timeout, or
+    the name of the thing that went wrong.
+    """
+    parts = []
+    exception = block.get("exception")
+    for source in (block, exception if isinstance(exception, dict) else {}):
+        for key in ("cause", "causeStackTrace", "stackTrace"):
+            value = source.get(key)
+            if isinstance(value, str):
+                parts.append(value)
+    deepest = ""
+    for text in parts:
+        for line in text.splitlines():
+            line = line.strip()
+            if line.startswith("Caused by:"):
+                deepest = line[len("Caused by:"):].strip()
+    return deepest
+
+
 def _load_error(data, identifier: str = "") -> str:
     """A line for a failed load.
 
@@ -109,11 +132,14 @@ def _load_error(data, identifier: str = "") -> str:
         print(f"[MUSIC] load error for {identifier!r}: {block}")
     if not block:
         return "could not load that track. the node gave an empty answer. try again."
-    bits = [str(block.get(key) or "") for key in ("message", "cause")]
     exception = block.get("exception")
+    bits = [str(block.get(key) or "") for key in ("message", "cause")]
     if isinstance(exception, dict):
         bits.extend(str(exception.get(key) or "") for key in ("message", "cause"))
+    stack = _deep_cause(block)
     text = " ".join(bits).lower()
+    if stack:
+        text = f"{text} {stack.lower()}"
     for words, line in (
         (
             ("429", "too many requests", "rate limit"),
@@ -129,16 +155,18 @@ def _load_error(data, identifier: str = "") -> str:
     cause = str(block.get("cause") or "").strip()
     if not cause and isinstance(exception, dict):
         cause = str(exception.get("cause") or "").strip()
-    plain = _plain_cause(cause)
+    plain = _plain_cause(stack or cause)
     if plain and "something went wrong" not in plain.lower():
         return f"could not load that track: {plain[:140]}"
     raw = str(block.get("message") or "").strip()
     if raw and "something went wrong" not in raw.lower():
         return f"could not load that track: {raw[:140]}"
+    # a stack trace is too long for chat: keep the fields that name the fault
+    short = {key: value for key, value in block.items() if "stacktrace" not in str(key).lower()}
     try:
-        detail = json.dumps(block, separators=(",", ":"), sort_keys=True)
+        detail = json.dumps(short, separators=(",", ":"), sort_keys=True)
     except (TypeError, ValueError):
-        detail = str(block)
+        detail = str(short)
     return f"could not load that track. the node did not say why: {detail[:160]}"
 
 
@@ -525,7 +553,9 @@ class Player(discord.VoiceProtocol):
         try:
             await asyncio.wait_for(self._ready.wait(), timeout=timeout)
         except asyncio.TimeoutError:
-            await self.disconnect(force=True)
+            # drop the player, but do not leave: the account is the person using
+            # it, so a failed join must not pull them out of their channel
+            await self._forget()
             raise
         self._connected = True
         if self._pending is not None:
@@ -553,10 +583,20 @@ class Player(discord.VoiceProtocol):
                 print(f"[MUSIC] leave failed: {type(exc).__name__}: {exc}")
         self.cleanup()
 
+    async def _forget(self) -> None:
+        """Drop the player on the node without leaving the voice channel."""
+        if self.node is not None:
+            try:
+                await self.node.send({"op": "destroy", "guildId": str(self.guild_id)})
+            except MusicError:
+                pass
+            self.node.players.pop(self.guild_id, None)
+        self.cleanup()
+
     async def move_to(self, channel) -> None:
         self.channel = channel
         if self.guild is not None:
-            await self.guild.change_voice_state(channel=channel, self_deaf=True)
+            await self.guild.change_voice_state(channel=channel, self_deaf=False)
 
     # ------------------------------------------------------------ voice handshake
     async def on_voice_state_update(self, data) -> None:
