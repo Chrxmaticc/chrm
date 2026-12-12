@@ -38,6 +38,38 @@ RECONNECT_DELAYS = (1.0, 3.0, 9.0)
 #: Lavalink wants a client name in the handshake
 CLIENT_NAME = "chrm/1.0"
 
+#: search prefix per source manager, in Lavalink's own spelling. A bare query is
+#: not valid in v4, so every search needs one of these in front of it.
+PREFIX_OF = {
+    "deezer": "dzsearch",
+    "applemusic": "amsearch",
+    "spotify": "spsearch",
+    "yandexmusic": "ymsearch",
+    "tidal": "tdsearch",
+    "qobuz": "qbsearch",
+    "jiosaavn": "jssearch",
+    "vkmusic": "vksearch",
+    "soundcloud": "scsearch",
+    "bandcamp": "bcsearch",
+}
+
+#: tried in this order when the person did not name a source. Deezer plays its
+#: own audio, so it is first; soundcloud needs no keys anywhere.
+FALLBACK_SOURCES = ("deezer", "applemusic", "spotify", "yandexmusic", "soundcloud")
+
+#: a query that already says where to look, so it is left alone. Youtube is not
+#: in here on purpose: this bot never searches it.
+KNOWN_PREFIXES = tuple(PREFIX_OF.values()) + (
+    "dzisrc",
+    "dzrec",
+    "dzprev",
+    "sprec",
+    "http",
+    "https",
+    "local",
+    "file",
+)
+
 
 class MusicError(Exception):
     """A problem the user has to fix. ``str(error)`` is safe to show in chat."""
@@ -90,6 +122,10 @@ class Node:
         self.identifier = identifier
         self.users = 0
         self.players: dict[int, "Player"] = {}
+        #: source names the node reported, and the one we search
+        self._info = None
+        self.prefer: tuple[str, ...] = ()
+        self.prefix = ""
         self._client = None
         self._session = None
         self._ws = None
@@ -106,6 +142,63 @@ class Node:
     @property
     def headers(self) -> dict:
         return {"Authorization": self.password}
+
+    @property
+    def sources(self) -> list[str]:
+        """Source managers the node said it has, lowercased. Empty if unknown."""
+        info = self._info or {}
+        return [str(name).lower() for name in info.get("sourceManagers") or [] if name]
+
+    async def info(self) -> dict:
+        """``GET /v4/info``: version, source managers, plugins. Cached.
+
+        This is how the bot adapts to *your* node instead of assuming: whatever
+        sources it runs are the sources the bot can use, and nothing else.
+        """
+        if self._info is not None:
+            return self._info
+        try:
+            async with self._http().get(f"{self.uri}/v4/info", headers=self.headers) as resp:
+                if resp.status != 200:
+                    print(f"[MUSIC] node {self.identifier} info answered {resp.status}")
+                    return {}
+                data = await resp.json()
+        except Exception as exc:  # noqa: BLE001 - info is a nicety, not a blocker
+            print(f"[MUSIC] node {self.identifier} info failed: {type(exc).__name__}: {exc}")
+            return {}
+        self._info = data if isinstance(data, dict) else {}
+        return self._info
+
+    def pick_source(self, prefer=()) -> str:
+        """The first source both wanted and present on the node, or ``""``."""
+        have = set(self.sources)
+        for name in tuple(prefer or ()) + FALLBACK_SOURCES:
+            key = str(name or "").strip().lower()
+            if key in have and key in PREFIX_OF:
+                return key
+        return ""
+
+    async def prepare(self, prefer=()) -> str:
+        """Read the node's sources and remember the one to search."""
+        self.prefer = tuple(str(name).strip().lower() for name in prefer or () if str(name).strip())
+        await self.info()
+        self.prefix = self.pick_source(self.prefer)
+        return self.prefix
+
+    def prefixed(self, query: str) -> str:
+        """Add the search prefix, unless the query is a link or names its own."""
+        text = (query or "").strip()
+        if not text:
+            return text
+        low = text.lower()
+        for prefix in KNOWN_PREFIXES:
+            if low.startswith(f"{prefix}:"):
+                return text
+        if "://" in low or low.startswith("www."):
+            return text
+        if not self.prefix:
+            return text
+        return f"{PREFIX_OF[self.prefix]}:{text}"
 
     @property
     def ws_url(self) -> str:
@@ -129,7 +222,9 @@ class Node:
         """Search, or resolve a link. Returns ``[Track]``, :class:`Playlist` or ``[]``."""
         try:
             async with self._http().get(
-                f"{self.uri}/v4/loadtracks", params={"identifier": query}, headers=self.headers
+                f"{self.uri}/v4/loadtracks",
+                params={"identifier": self.prefixed(query)},
+                headers=self.headers,
             ) as resp:
                 if resp.status == 401:
                     raise MusicError("the node rejected the password. check `LAVALINK_PASSWORD`.")
