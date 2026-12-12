@@ -28,10 +28,6 @@ node on Render never plays audio. Railway, Fly.io and a VPS keep it on.
 `chrm-lavalink` sets the join timeout to 15 seconds, because the stock 3 is short
 for a cold start. That helps a slow host, not a host without UDP.
 
-The bot sends the voice state one more time when this happens. It also does not
-send the same voice state twice for a mute change, because that makes the node
-rebuild the connection and cut the sound.
-
 One account has one voice session. Do not put the same account in the channel on
 a phone as well: the second join takes the voice session, and the other half
 drops. Listen from a second account.
