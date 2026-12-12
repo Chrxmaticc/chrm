@@ -62,6 +62,24 @@ first source from your list that the node actually reports. That is why a node
 you set up yourself works as well as ours. `.services` prints what it found, and
 one search can pick another service: `.play dzsearch: ocean drive`.
 
+### voice
+
+The node must run Lavalink **4.2.0 or newer**. Discord now requires end-to-end
+encryption (DAVE) in voice, and 4.2.0 is the first node that speaks it. The bot
+sends the voice channel id with the voice state, which that version also needs;
+`.services` prints the node version and says when it is too old.
+
+In Lavalink v4 the socket only tells us things. Every player change — the voice
+state, play, pause, volume, stop — goes over REST to
+`/v4/sessions/<id>/players/<guild>`. A client that sends them on the socket gets
+nothing at all: the account joins the channel, the chat says now playing, and no
+audio comes out.
+
+The account **is** the one streaming, so it cannot hear itself. To check the
+sound, listen with a second account (or record the channel). If Discord takes the
+account back out of the channel, the bot says so in the channel and names the
+voice close code in plain words (kicked, encryption, rate limit).
+
 ### the node
 
 Two ways to give it one, checked in this order:
