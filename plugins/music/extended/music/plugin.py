@@ -143,7 +143,20 @@ class MusicMixin:
         return task
 
     async def _ensure(self, ctx):
-        """The node, or ``None`` after saying why. Never waits in silence.
+        """The node, or ``None`` after saying why. Never waits, never fails, in silence.
+
+        Any surprise from the node is answered too: a command that dies before it
+        speaks is the one thing a person cannot report.
+        """
+        try:
+            return await self._connect_node(ctx)
+        except Exception as exc:  # noqa: BLE001 - an odd node error must still speak
+            print(f"[MUSIC] node connect failed: {type(exc).__name__}: {exc}")
+            await ctx.warn(f"the node failed: `{type(exc).__name__}: {exc}`")
+            return None
+
+    async def _connect_node(self, ctx):
+        """The node, or ``None`` after saying why.
 
         A refused node answers in milliseconds, so its reason comes back at once.
         A node that is still starting says so after `NODE_PATIENCE` seconds, while
