@@ -33,6 +33,10 @@ BAR_WIDTH = 12
 PICK_LIMIT = 10
 #: seconds a numbered list stays open
 PICK_SECONDS = 60.0
+#: seconds a command waits for a quiet node before it says anything
+NODE_PATIENCE = 3.0
+#: seconds it keeps waiting after that, so a cold local node still gets its chance
+NODE_START_WAIT = 75.0
 
 
 # ---------------------------------------------------------------- formatting
@@ -124,10 +128,48 @@ class MusicMixin:
             print(f"[MUSIC] could not save acceptance: {type(exc).__name__}: {exc}")
         return False
 
+    def _connecting(self, state: dict):
+        """The one node connect in flight, or a new one.
+
+        Two commands at once must not open two sockets, and a connect that is
+        still running from last time is reused instead of restarted.
+        """
+        task = state.get("connecting")
+        if task is None or task.done():
+            task = asyncio.create_task(nodes.ensure(self.bot, state))
+            # read the result even when no command waits on it any more
+            task.add_done_callback(lambda done: done.cancelled() or done.exception())
+            state["connecting"] = task
+        return task
+
     async def _ensure(self, ctx):
-        """The node, or ``None`` after sending the reason."""
+        """The node, or ``None`` after saying why. Never waits in silence.
+
+        A refused node answers in milliseconds, so its reason comes back at once.
+        A node that is still starting says so after `NODE_PATIENCE` seconds, while
+        the connect keeps going in the background for the next command to use.
+        """
+        state = self._state()
+        node = state.get("node")
+        if state.get("ready") and node is not None:
+            return node
+
+        task = self._connecting(state)
         try:
-            return await nodes.ensure(self.bot, self._state())
+            return await asyncio.wait_for(asyncio.shield(task), NODE_PATIENCE)
+        except asyncio.TimeoutError:
+            await ctx.warn(
+                "the node is still starting, so this may take a moment. "
+                "send the command again shortly. `.music` shows the address."
+            )
+        except nodes.MusicError as exc:
+            await ctx.warn(str(exc))
+            return None
+        try:
+            return await asyncio.wait_for(asyncio.shield(task), NODE_START_WAIT)
+        except asyncio.TimeoutError:
+            await ctx.warn("the node did not answer in time. check `.music`, then try again.")
+            return None
         except nodes.MusicError as exc:
             await ctx.warn(str(exc))
             return None
