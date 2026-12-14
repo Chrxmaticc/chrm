@@ -72,7 +72,22 @@ class Music(MusicMixin, commands.Cog):
 
 
 async def setup(bot):
-    await bot.add_cog(Music(bot))
+    cog = Music(bot)
+    for cmd in list(cog.get_commands()):
+        if bot.get_command(cmd.name):
+            cog.__cog_commands__ = tuple(c for c in cog.__cog_commands__ if c is not cmd)
+            continue
+        taken = [a for a in cmd.aliases if bot.get_command(a)]
+        if taken:
+            cmd.aliases = [a for a in cmd.aliases if a not in taken]
+    await bot.add_cog(cog)
+    # a plugin that loads and then says nothing looks the same as one that never
+    # loaded, so the console gets one line with the node this run will use
+    from plugins.music.extended.music import node as nodes
+    spec = nodes.from_config(bot)
+    where = spec[0] if spec else "no node set, local start is the fallback"
+    print(f"[MUSIC] commands loaded · node {where}")
+
     # a plugin that loads and then says nothing looks the same as one that never
     # loaded, so the console gets one line with the node this run will use
     from plugins.music.extended.music import node as nodes
