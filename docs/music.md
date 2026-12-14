@@ -30,9 +30,8 @@ your first source gives nothing, the bot asks soundcloud once more with
 `scsearch:` as a backup.
 
 soundy is not on a maven that lavalink can download from, so it must not go under
-`lavalink.plugins`. Our node's `Dockerfile` copies the jar into `plugins/`; a node
-of your own needs the jar in `plugins/` too. The release is
-`https://github.com/lpaiu-cs/soundy-plugin/releases`.
+`lavalink.plugins`. The jar has to sit in the node's `plugins/` folder. The
+release is `https://github.com/lpaiu-cs/soundy-plugin/releases`.
 
 When soundcloud cannot play a track (encrypted, a 30-second preview, blocked in
 the node's country, or no stream), the node ends the fault with
@@ -43,6 +42,6 @@ starts and then fails. `SOUNDCLOUD_DRM`, `SOUNDCLOUD_PREVIEW`,
 the five it knows; anything else falls back to the node's own words.
 
 The bot does not assume any of this: it reads the node's `/v4/info` and uses the
-first source from your list that the node actually reports. That is why a node
-you set up yourself works as well as ours. `.services` prints what it found, and
-one search can pick another service: `.play dzsearch: ocean drive`.
+first source from your list that the node actually reports. That is why any node
+set from `settings.music` works, whatever plugins it runs. `.services` prints what
+it found, and one search can pick another service: `.play dzsearch: ocean drive`.

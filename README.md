@@ -19,11 +19,21 @@ The node must be on a host that keeps **UDP**. Render drops UDP, so a node on
 Render joins the channel with no audio, answers **500** and shows a warning icon.
 Railway, Fly.io and a VPS work.
 
+The node is set once, in `settings.music` of `config.json`:
+
+```json
+"music": { "uri": "http://eu15-free.falixserver.net:23382", "password": "chrmlavalink" }
+```
+
+`LAVALINK_URI` and `LAVALINK_PASSWORD` in the environment win over that block, so
+a host can point chrm at another node without touching the file. A link with no
+port gets **443** for https and **2333** for http. The bot reads the node's
+`/v4/info` and uses whatever sources that node runs.
+
 | file | what it holds |
 | --- | --- |
 | [docs/music.md](docs/music.md) | sources, keys, soundcloud through soundy, the error codes |
 | [docs/music-voice.md](docs/music-voice.md) | DAVE, REST, the warning icon, the 500, UDP |
-| [docs/music-node.md](docs/music-node.md) | your node or ours, ports, your PC and a free tunnel |
 
 After a search with several results, the bot lists up to ten with numbers. Send the
 number (for example `2`) in the same channel to pick one; the list stays open for

@@ -25,8 +25,9 @@ The usual cause is **UDP**. Lavalink opens a UDP socket to the Discord voice
 server, and a host that drops UDP cannot finish the join. Render drops UDP, so a
 node on Render never plays audio. Railway, Fly.io and a VPS keep it on.
 
-`chrm-lavalink` sets the join timeout to 15 seconds, because the stock 3 is short
-for a cold start. That helps a slow host, not a host without UDP.
+A slow host wants `timeouts.connectTimeoutMs: 15000` in the node config, because
+the stock 3 seconds is short for a cold start. That helps a slow host, not a host
+without UDP.
 
 One account has one voice session. Do not put the same account in the channel on
 a phone as well: the second join takes the voice session, and the other half
