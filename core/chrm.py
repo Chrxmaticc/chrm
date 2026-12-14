@@ -251,14 +251,45 @@ class ChrmInstance(commands.Bot):
             except Exception as e:
                 print(f"[RPC ERROR] Failed to apply RPC for {self.user_id}: {e}")
 
+    async def _say_missing(self, ctx, error):
+        """Say which plugin owns a command that is not there.
+
+        A command that failed to load is answered with silence, and silence looks
+        like a broken bot. So when the name is one of ours, send the reason that
+        the loader kept, or say that no reason was kept at all.
+        """
+        from core import context as help_context
+
+        name = str(error).partition('"')[2].partition('"')[0].strip().lower()
+        category = help_context.EXTRA_KEYS.get(name, "")
+        if not category:
+            return None
+
+        failures = getattr(self, "load_errors", None) or {}
+        reason = next(
+            (why for where, why in failures.items() if where.rsplit(".", 1)[-1] == category),
+            "",
+        )
+        lines = [f"### `{name}` did not load"]
+        if reason:
+            lines.append(f"`plugins/{category}` failed: `{reason[:300]}`")
+        else:
+            lines.append(f"`plugins/{category}` did not report a reason on this start.")
+            lines.append("-# look in the console for a line that starts with `[PLUGIN ERROR]`")
+        lines.append("-# `.sysinfo` lists every plugin that failed")
+        return await ctx.send("\n".join(lines))
+
     async def on_command_error(self, ctx, error):
-        if isinstance(error, (commands.CommandNotFound, commands.CheckFailure)):
+        if isinstance(error, commands.CheckFailure):
             return
+        if isinstance(error, commands.CommandNotFound):
+            return await self._say_missing(ctx, error)
         if isinstance(error, commands.CommandOnCooldown):
             return await ctx.send(f"slow down. try again in {error.retry_after:.1f}s.")
 
         error_emoji = self.config.get_emoji("error")
-        await ctx.send(f"{error_emoji} error: {str(error).lower()}")
+        reason = str(error).strip() or "no text from the error"
+        await ctx.send(f"{error_emoji} error: {type(error).__name__}: {reason.lower()}")
 
 # ==========================================
 # 4. ENGINE SETUP & SYNC LOOP

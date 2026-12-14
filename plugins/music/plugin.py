@@ -73,3 +73,10 @@ class Music(MusicMixin, commands.Cog):
 
 async def setup(bot):
     await bot.add_cog(Music(bot))
+    # a plugin that loads and then says nothing looks the same as one that never
+    # loaded, so the console gets one line with the node this run will use
+    from plugins.music.extended.music import node as nodes
+
+    spec = nodes.from_config(bot)
+    where = spec[0] if spec else "no node set, local start is the fallback"
+    print(f"[MUSIC] commands loaded · node {where}")
