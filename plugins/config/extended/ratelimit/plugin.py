@@ -3,7 +3,7 @@ from discord.ext import commands
 
 from core import api
 from core.ratelimit import DEFAULT_LIMIT, WINDOW
-from core.ratelimit_hook import install
+from core.ratelimit_hook import PRESENCE_INTERVAL, install
 
 
 class RateLimitMixin:
@@ -22,6 +22,7 @@ class RateLimitMixin:
     async def ratelimit(self, ctx, *, argument: str = ""):
         """caps how many actions chrm sends per minute, and stops when it is hit.
 
+        presence updates are always spaced to Discord's limit, whatever the cap.
         usage: .ratelimit            the current count and limit
                .ratelimit on | off
                .ratelimit 15         new limit, actions per minute
@@ -46,6 +47,9 @@ class RateLimitMixin:
                 lines.append(
                     "worst: " + " · ".join(f"`{name}` **{count}**" for name, count in worst)
                 )
+            lines.append(
+                f"presence: **1** update / {int(PRESENCE_INTERVAL)}s (discord's gateway limit)"
+            )
             lines.append(
                 "*over the limit chrm stops sending, it does not just slow down.*\n"
                 "*sends, replies, reactions, edits, deletes and group renames all "

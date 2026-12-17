@@ -3,7 +3,9 @@
 A delay only spaces actions out; it never says no. This counts every send and
 reaction over a rolling minute and, when the budget is gone, refuses the call:
 nothing leaves the account until the window frees up. That is what keeps a
-selfbot off Discord's spam radar on a busy day.
+selfbot off Discord's spam radar on a busy day. The default is ten actions a
+minute, half of the old twenty, because a low cap is the cheapest way to look
+less like a machine.
 
 The hooks that feed this counter live in :mod:`core.ratelimit_hook`.
 """
@@ -11,7 +13,7 @@ import time
 from collections import deque
 
 #: actions allowed per rolling minute when nothing else is configured
-DEFAULT_LIMIT = 20
+DEFAULT_LIMIT = 10
 WINDOW = 60.0
 #: how often the "stopped" line may reach the console, in seconds
 LOG_EVERY = 30.0
@@ -96,7 +98,7 @@ class Guard:
             print(
                 f"[GUARD] refused `{name}` ({action}): {len(self.stamps)} actions in "
                 f"the last minute (limit {self.limit}, {self.blocked} refused). "
-                "`.ratelimit` shows the worst ones."
+                ".`.ratelimit` shows the worst ones."
             )
 
     def report(self, top=3):
