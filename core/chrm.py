@@ -19,6 +19,7 @@ from api_base import BASE_API
 from core import api, prefs  # shared aiohttp session + dashboard writes
 from core.client.loader import FRAMEWORK_EXTENSIONS, iter_extensions
 from core.config import Config
+from core.quiet import is_quiet
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import threading
 import discord
@@ -56,7 +57,6 @@ class SimpleHandler(BaseHTTPRequestHandler):
 
     def do_HEAD(self):
         self.send_response(200)
-        self.send_header('Content-type', 'text/plain')
         self.end_headers()
 
     def log_message(self, format, *args):
@@ -91,6 +91,8 @@ class ChrmInstance(commands.Bot):
         self.token = token
         self.locked_presence = False
         self._ready_once = False
+        self._reconnect_attempts = 0
+        self._last_ready_at = 0.0
         #: extension -> why it failed to load, shown by .sysinfo
         self.load_errors = {}
 
@@ -100,6 +102,12 @@ class ChrmInstance(commands.Bot):
             min_d = settings.get("delay_min", 1.5)
             max_d = settings.get("delay_max", 4.5)
             await asyncio.sleep(random.uniform(min_d, max_d))
+
+    def _reconnect_delay(self):
+        """Seconds to wait before this reconnect: grows fast, caps at five minutes."""
+        self._reconnect_attempts += 1
+        base = min(RECONNECT_BASE * (2 ** (self._reconnect_attempts - 1)), RECONNECT_MAX)
+        return base + random.uniform(0.0, 5.0)
 
     async def invoke(self, ctx):
         command = getattr(ctx, "command", None)
@@ -161,6 +169,17 @@ class ChrmInstance(commands.Bot):
     async def on_ready(self):
         print(f"✅ [ONLINE] logged in as {self.user.name} (id: {self.user_id})")
 
+        now = time.monotonic()
+        if now - self._last_ready_at > 60:
+            self._reconnect_attempts = 0
+        self._last_ready_at = now
+
+        if is_quiet(self):
+            if not self._ready_once:
+                print(f"[QUIET] {self.user_id} is quiet: no presence is sent on login")
+            self._ready_once = True
+            return
+
         # on_ready fires on every reconnect. Re-applying the dashboard RPC there would
         # overwrite a presence the user set by hand (.rpc, .spotify, .customstatus...),
         # so only the first ready (or a free presence slot) takes the dashboard's version.
@@ -195,6 +214,8 @@ class ChrmInstance(commands.Bot):
         return discord.ActivityAssets(large_image=value, large_text=large_text), app_id
 
     async def apply_dashboard_rpc(self, settings):
+        if is_quiet(self):
+            return
         rpc_data = settings.get("rpc")
         if rpc_data and rpc_data.get("name"):
             try:
@@ -330,6 +351,43 @@ async def fetch_users_from_api():
 #: spread new logins so one restart does not send many IDENTIFYs at once
 LOGIN_SPREAD = 8.0
 
+#: wait before a reconnect: doubles per failure, caps at five minutes
+RECONNECT_BASE = 15.0
+RECONNECT_MAX = 300.0
+
+#: cooldowns after start_bot_for_user fails, so a bad token is not retried fast
+LOGIN_FAILURE_COOLDOWN = 900.0
+CRASH_COOLDOWN = 600.0
+_PACING_INSTALLED = False
+
+
+def install_reconnect_pacing():
+    """Make every ChrmInstance connect wait longer after each failed reconnect.
+
+    ``Client.connect`` retries immediately after a resume failure or an invalid
+    session. Wrapping ``DiscordWebSocket.from_client`` adds the wait in front of
+    every non-initial connection; the first login is already spaced by
+    ``LOGIN_SPREAD``.
+    """
+    global _PACING_INSTALLED
+    if _PACING_INSTALLED:
+        return
+    original = discord.gateway.DiscordWebSocket.from_client.__func__
+
+    async def paced_from_client(cls, client, *args, **kwargs):
+        if not kwargs.get("initial", False) and hasattr(client, "_reconnect_delay"):
+            delay = client._reconnect_delay()
+            if delay > 0:
+                print(
+                    f"⏳ [RECONNECT] {getattr(client, 'user_id', '?')} waits "
+                    f"{delay:.0f}s before trying again"
+                )
+                await asyncio.sleep(delay)
+        return await original(cls, client, *args, **kwargs)
+
+    discord.gateway.DiscordWebSocket.from_client = classmethod(paced_from_client)
+    _PACING_INSTALLED = True
+
 async def start_bot_for_user(user_data):
     token = user_data.get("token")
     uid = user_data["discord_id"]
@@ -347,11 +405,11 @@ async def start_bot_for_user(user_data):
     try:
         await bot.start(token)
     except discord.LoginFailure:
-        print(f"❌ [LOGIN FAILED] Invalid token for {uid}. Cooldown 5m.")
-        login_cooldowns[uid] = time.time() + 300
+        print(f"❌ [LOGIN FAILED] Invalid token for {uid}. Cooldown 15m.")
+        login_cooldowns[uid] = time.time() + LOGIN_FAILURE_COOLDOWN
     except Exception as e:
-        print(f"❌ [LOGIN CRASHED] {uid}: {e}")
-        login_cooldowns[uid] = time.time() + 300
+        print(f"❌ [LOGIN CRASHED] {uid}: {e}. Cooldown 10m.")
+        login_cooldowns[uid] = time.time() + CRASH_COOLDOWN
     finally:
         if uid in running_bots:
             del running_bots[uid]
@@ -425,7 +483,8 @@ async def sync_loop():
                 # changed, so this no longer re-applies every 3 seconds.
                 if bot.config.update_from_dashboard(user):
                     bot.command_prefix = bot.config.get_prefixes()
-                    await bot.apply_dashboard_rpc(user.get("settings", {}))
+                    if not is_quiet(bot):
+                        await bot.apply_dashboard_rpc(user.get("settings", {}))
 
         elapsed = time.time() - start_time
         sleep_time = max(0, 3.0 - elapsed)
@@ -436,6 +495,7 @@ async def sync_loop():
 # ==========================================
 async def main():
     """Boot the engine: web server, shared session, sync loop."""
+    install_reconnect_pacing()
     start_web_server()
     try:
         await sync_loop()
