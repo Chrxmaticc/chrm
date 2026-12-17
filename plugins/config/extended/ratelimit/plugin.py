@@ -2,6 +2,7 @@
 from discord.ext import commands
 
 from core import api
+from core.quiet import is_quiet
 from core.ratelimit import DEFAULT_LIMIT, WINDOW
 from core.ratelimit_hook import PRESENCE_INTERVAL, install
 
@@ -50,6 +51,8 @@ class RateLimitMixin:
             lines.append(
                 f"presence: **1** update / {int(PRESENCE_INTERVAL)}s (discord's gateway limit)"
             )
+            quiet_state = "on" if is_quiet(self.bot) else "off"
+            lines.append(f"quiet: **{quiet_state}** (no automatic presence on login)")
             lines.append(
                 "*over the limit chrm stops sending, it does not just slow down.*\n"
                 "*sends, replies, reactions, edits, deletes and group renames all "
@@ -77,3 +80,38 @@ class RateLimitMixin:
         return await ctx.send(
             f"{error} usage: `.ratelimit` | `.ratelimit on|off` | `.ratelimit 15`"
         )
+
+    @commands.command(name="quiet")
+    async def quiet(self, ctx, *, argument: str = ""):
+        """stops automatic presence sends on login, reconnect and dashboard changes.
+
+        usage: .quiet            shows the state
+               .quiet on | off
+        """
+        success = self.bot.config.get_emoji("success")
+        error = self.bot.config.get_emoji("error")
+        word = (argument or "").strip().lower()
+
+        if word in ("", "status", "show"):
+            state = "on" if is_quiet(self.bot) else "off"
+            lines = [
+                "### quiet mode",
+                f"state: **{state}**",
+                "*on: no automatic presence on login, reconnect or dashboard change.*",
+                "*commands you type still change presence.*",
+                "usage: `.quiet on | off`",
+            ]
+            return await ctx.send("\n".join(lines))
+
+        if word in ("on", "off"):
+            value = word == "on"
+            await api.save_settings(self.bot, quiet=value)
+            if value:
+                return await ctx.send(
+                    f"{success} quiet mode **on** — no automatic presence on login"
+                )
+            return await ctx.send(
+                f"{success} quiet mode **off** — saved presence returns on the next login"
+            )
+
+        return await ctx.send(f"{error} usage: `.quiet` | `.quiet on|off`")

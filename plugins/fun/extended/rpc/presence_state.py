@@ -10,6 +10,7 @@ import asyncio
 from discord.ext import commands
 
 from core import api
+from core.quiet import is_quiet
 
 from .presence_build import build
 from .rpcgen import STATUSES
@@ -45,6 +46,8 @@ class PresenceStateMixin:
 
     @commands.Cog.listener()
     async def on_ready(self):
+        if is_quiet(self.bot):
+            return
         saved = self._saved_presence()
         if not saved.get("raw"):
             return

@@ -16,6 +16,7 @@ import asyncio
 from discord.ext import commands
 
 from core import api
+from core.quiet import is_quiet
 
 #: seconds after ready; the boot status and the dashboard presence land first
 RESTORE_DELAY = 6.0
@@ -56,6 +57,8 @@ class FakePlayStateMixin:
 
     @commands.Cog.listener()
     async def on_ready(self):
+        if is_quiet(self.bot):
+            return
         raw = self._saved_fakeplay().get("raw")
         if not raw:
             return
