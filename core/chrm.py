@@ -327,12 +327,18 @@ async def fetch_users_from_api():
         print(f"🌐 [API ERROR] {BOTS_URL}: {type(e).__name__}: {e}")
         return None
 
+#: spread new logins so one restart does not send many IDENTIFYs at once
+LOGIN_SPREAD = 8.0
+
 async def start_bot_for_user(user_data):
     token = user_data.get("token")
     uid = user_data["discord_id"]
 
     if not token:
         return
+
+    if LOGIN_SPREAD > 0:
+        await asyncio.sleep(random.uniform(0.0, LOGIN_SPREAD))
 
     print(f"⏳ [LOGIN] Connecting for {uid}...")
     bot = ChrmInstance(uid, token, user_data)
