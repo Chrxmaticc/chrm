@@ -10,18 +10,28 @@ Two more paths make requests: ``HTTPClient.delete_message``, which is where
 ``.purge`` spends its budget (it deletes one by one), and ``GroupChannel.edit``,
 which ``.gcname`` and ``.spamname`` use to rename a group.
 
+Presence changes are a gateway request with a limit of their own: Discord takes
+about five a minute per session. ``change_presence`` is wrapped per bot so badge
+rotation, status rotators and live lyrics are spaced out instead of hammering
+the gateway (a custom status also sends a settings edit, so those were double).
+
 A refused action is logged with the command that caused it, so the spammy one
 is easy to find in the console and in ``.ratelimit``.
 
 Every bot in this process has its own budget, found by the ``self_id`` on the
 object's connection state, so hosting many accounts does not mix them up.
 """
+import asyncio
+import time
 from collections import deque
 
 import discord
 from discord.http import HTTPClient
 
 from core.ratelimit import Guard, Refused
+
+#: seconds between two presence updates for one account (5 a minute max)
+PRESENCE_INTERVAL = 12.0
 
 _BOTS = {}
 _BY_TOKEN = {}
@@ -131,6 +141,28 @@ async def _gc_edit(self, *args, **kwargs):
     return await _ORIGINAL_GC_EDIT(self, *args, **kwargs)
 
 
+def _wrap_presence(bot):
+    """Space out presence changes so one account stays under Discord's limit."""
+    original = getattr(bot, "change_presence", None)
+    if not callable(original) or getattr(bot, "_presence_wrapped", False):
+        return
+    lock = asyncio.Lock()
+    last = [0.0]
+
+    async def change_presence(*args, **kwargs):
+        async with lock:
+            wait = PRESENCE_INTERVAL - (time.monotonic() - last[0])
+            if wait > 0:
+                await asyncio.sleep(wait)
+            try:
+                return await original(*args, **kwargs)
+            finally:
+                last[0] = time.monotonic()
+
+    bot.change_presence = change_presence
+    bot._presence_wrapped = True
+
+
 async def delete_now(message):
     """Delete one of our own messages with the guard out of the way.
 
@@ -149,6 +181,7 @@ def install(bot):
     token = getattr(getattr(bot, "http", None), "token", None)
     if token:
         _BY_TOKEN[token] = bot
+    _wrap_presence(bot)
     if not _PATCHED:
         discord.abc.Messageable.send = _send
         discord.Message.add_reaction = _react

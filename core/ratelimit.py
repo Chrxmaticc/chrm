@@ -98,7 +98,7 @@ class Guard:
             print(
                 f"[GUARD] refused `{name}` ({action}): {len(self.stamps)} actions in "
                 f"the last minute (limit {self.limit}, {self.blocked} refused). "
-                ".`.ratelimit` shows the worst ones."
+                "`.ratelimit` shows the worst ones."
             )
 
     def report(self, top=3):
