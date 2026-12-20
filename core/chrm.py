@@ -3,8 +3,8 @@
 This is the ``chrm-local`` branch. There is no dashboard API and no database:
 the Discord token comes from ``.env`` (``DISCORD_TOKEN``), and saved settings
 live in ``local.json`` next to the project (see :mod:`core.local`). The loop
-below still watches that file so a closed client (``.restart`` / ``.device``)
-comes back after a short pause.
+below still watches that file so a closed client (``.device``) comes back after
+a short pause.
 
 ``main.py`` is only a runner -- it loads ``.env`` and calls :func:`main` here.
 Everything that used to live at the top of ``main.py`` is in this module:
