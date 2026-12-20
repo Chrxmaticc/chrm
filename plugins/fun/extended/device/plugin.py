@@ -13,7 +13,7 @@ the ``browser`` string onto a platform slot:
     anything else       -> web       (what this engine gets by default, because
                                       discord.py-self logs in with Chrome headers)
 
-So ``.device`` writes the choice to the dashboard and drops the connection. The next
+So ``.device`` saves the choice to local.json and drops the connection. The next
 login reads it back in ``setup_hook`` and rewrites the ``Headers`` object the
 websocket reads for ``op 2``, before the socket opens. It has to be a reconnect:
 a RESUME re-uses the session and never repeats the properties.
@@ -49,8 +49,8 @@ class DeviceMixin:
         if platform in ("reset", "off", "default", "clear", "none", "wipe"):
             if not await api.save_settings(self.bot, device_platform=""):
                 return await ctx.send(
-                    f"{error} could not clear the device setting -- the dashboard "
-                    "refused the write, so nothing changed. try again in a moment."
+                    f"{error} could not clear the device setting -- the local save "
+                    "failed, so nothing changed. try again in a moment."
                 )
             await ctx.send(
                 f"{success} device spoof wiped. reconnecting as the normal web client "
@@ -67,15 +67,11 @@ class DeviceMixin:
         await ctx.send(f"{loading} switching device to **{platform}** (`{slot}` icon)...")
 
         # Save it first: the engine rereads this before every IDENTIFY, so it has to
-        # be on the dashboard before the reconnect below. It has to go through
-        # core.api: the dashboard rejects an unauthenticated PATCH, and that helper
-        # attaches the engine secret. A bare aiohttp PATCH here used to 401, get
-        # logged, and then the reconnect identified with the old (web) icon -- so
-        # the choice never stuck for anyone.
+        # be in local.json before the reconnect below.
         if not await api.save_settings(self.bot, device_platform=platform):
             return await ctx.send(
-                f"{error} could not save **{platform}** -- the dashboard refused the "
-                "write, so the device did not change. try again in a moment."
+                f"{error} could not save **{platform}** -- the local save failed, "
+                "so the device did not change. try again in a moment."
             )
 
         print(f"[DEVICE] {self.bot.user_id} -> {platform}: {DEVICE_PROPERTIES[platform]}")

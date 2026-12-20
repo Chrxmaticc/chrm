@@ -222,3 +222,11 @@ __marimo__/
 # ENV
 .env
 .toml
+
+# chrm-local: saved local settings (kept out of git)
+local.json
+local.json.tmp
+
+# music: the local Lavalink node the plugin downloads and runs
+# (the jar is ~50 MB, password.txt and the log are per-host)
+lavalink/

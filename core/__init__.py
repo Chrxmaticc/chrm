@@ -1,20 +1,16 @@
-"""Engine core: the framework the plugins are built on.
+"""Engine core: the framework the plugins are built on (local branch).
 
-    core/chrm.py        the engine itself -- ChrmInstance, the sync loop, the runner
+    core/chrm.py        the engine: ChrmInstance and the local control loop
+    core/local.py       local.json storage and the Discord token from .env
     core/config.py      config.json as classes: ``EMOJIS.DENY``, ``SETTINGS.DELAY_MIN``
     core/context.py     everything on ``commands.Context``: approve/deny/warn +
                         ``send_bot_help`` (the ``.help`` surface lives here too)
-    core/api.py         one shared aiohttp session + dashboard writes (client side)
-    core/client/        loader.py (extension discovery), helper.py (optional side-bot)
-    core/developer/     mock_api.py -- local stand-in for chrm-api (server side)
+    core/api.py         one shared aiohttp session + local save helpers
+    core/client/        loader.py (extension discovery)
     core/ui/            cv2.py -- Components V2 payloads and discord.builders links
 
-Server vs client, since both look like "the API":
-
-    core/developer/mock_api.py   listens on a port   (python -m core.developer.mock_api)
-    core/api.py                  talks to a port     (save_feature, save_settings)
-
-``main.py`` stays a thin runner; anything importable belongs in here.
+There is no dashboard server and no remote API in this branch. Saves go to
+``local.json`` through :mod:`core.api`; the token comes from ``.env``.
 """
 
 from core import api  # noqa: F401

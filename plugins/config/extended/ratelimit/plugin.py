@@ -83,7 +83,7 @@ class RateLimitMixin:
 
     @commands.command(name="quiet")
     async def quiet(self, ctx, *, argument: str = ""):
-        """stops automatic presence sends on login, reconnect and dashboard changes.
+        """stops automatic presence sends on login, reconnect and saved config changes.
 
         usage: .quiet            shows the state
                .quiet on | off
@@ -97,7 +97,7 @@ class RateLimitMixin:
             lines = [
                 "### quiet mode",
                 f"state: **{state}**",
-                "*on: no automatic presence on login, reconnect or dashboard change.*",
+                "*on: no automatic presence on login, reconnect or config change.*",
                 "*commands you type still change presence.*",
                 "usage: `.quiet on | off`",
             ]

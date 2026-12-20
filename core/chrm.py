@@ -1,37 +1,37 @@
-"""The engine: one ChrmInstance per dashboard user, plus the sync loop that keeps them alive.
+"""The local engine: one ChrmInstance kept alive by a small control loop.
 
-``main.py`` is only a runner -- it loads ``.env`` and calls :func:`main` here. Everything
-that used to live at the top of ``main.py`` is in this module, grouped the same way:
+This is the ``chrm-local`` branch. There is no dashboard API and no database:
+the Discord token comes from ``.env`` (``DISCORD_TOKEN``), and saved settings
+live in ``local.json`` next to the project (see :mod:`core.local`). The loop
+below still watches that file so a closed client (``.restart`` / ``.device``)
+comes back after a short pause.
 
-    1. web server for Render
-    2. ChrmInstance (one logged-in self-bot)
-    3. engine setup + sync loop
-    4. runner
+``main.py`` is only a runner -- it loads ``.env`` and calls :func:`main` here.
+Everything that used to live at the top of ``main.py`` is in this module:
+
+    1. ChrmInstance (one logged-in self-bot)
+    2. local control loop
+    3. runner
 """
 import os
 import asyncio
 import random
 import time
-import gc
-import psutil
 from dotenv import load_dotenv
-from api_base import BASE_API
-from core import api, prefs  # shared aiohttp session + dashboard writes
+from core import api, local, prefs  # shared aiohttp session + local.json writes
 from core.client.loader import FRAMEWORK_EXTENSIONS, iter_extensions
 from core.config import Config
 from core.quiet import is_quiet
-from http.server import BaseHTTPRequestHandler, HTTPServer
-import threading
 import discord
 from discord.ext import commands
 from datetime import datetime, timezone
 
-# Load .env before anything reads os.environ (PORT, API_URL, ENGINE_SECRET).
+# Load .env before anything reads os.environ (DISCORD_TOKEN, LAVALINK_URI, ...).
 load_dotenv()
 
 
 def _timestamp(value):
-    """Dashboard timestamps arrive in seconds or milliseconds; return an aware datetime."""
+    """Saved presence timestamps arrive in seconds or milliseconds; return an aware datetime."""
     if not value:
         return None
     try:
@@ -45,41 +45,15 @@ def _timestamp(value):
     except (OverflowError, OSError, ValueError):
         return None
 
-# ==========================================
-# 1. WEB SERVER FOR RENDER
-# ==========================================
-class SimpleHandler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200)
-        self.send_header('Content-type', 'text/plain')
-        self.end_headers()
-        self.wfile.write(b"chrm engine online")
-
-    def do_HEAD(self):
-        self.send_response(200)
-        self.end_headers()
-
-    def log_message(self, format, *args):
-        pass
-
-def run_web_server():
-    port = int(os.environ.get("PORT", 8080))
-    server = HTTPServer(('0.0.0.0', port), SimpleHandler)
-    print(f"🌐 [SERVER] Web server running on port {port}")
-    server.serve_forever()
-
-def start_web_server():
-    """Render needs *something* listening on $PORT; started from :func:`main`."""
-    threading.Thread(target=run_web_server, daemon=True).start()
 
 # ==========================================
-# 2. CONFIG
+# 1. CONFIG
 # ==========================================
 # Defaults and the per-instance wrapper both live in core/config.py so that any
 # module can read EMOJIS.DENY without a bot instance.
 
 # ==========================================
-# 3. MULTI-USER BOT INSTANCE
+# 2. SINGLE LOCAL BOT INSTANCE
 # ==========================================
 class ChrmInstance(commands.Bot):
     def __init__(self, user_id, token, user_config_data):
@@ -167,6 +141,22 @@ class ChrmInstance(commands.Bot):
                 print(f"[PLUGIN ERROR] Failed to load {extension} for {self.user_id}: {failure}")
 
     async def on_ready(self):
+        # local.json is keyed by the account id. Tokens normally carry it, but if
+        # this one could not be decoded, bind the real id now and move the guard.
+        actual_id = getattr(getattr(self, "user", None), "id", None)
+        if actual_id and str(self.user_id) != str(actual_id):
+            old_id = self.user_id
+            self.user_id = actual_id
+            local.bind_user(actual_id)
+            from core import ratelimit_hook
+
+            if running_bots.get(old_id) is self:
+                running_bots.pop(old_id, None)
+            running_bots[actual_id] = self
+            if ratelimit_hook._BOTS.get(old_id) is self:
+                ratelimit_hook._BOTS.pop(old_id, None)
+            ratelimit_hook._BOTS[actual_id] = self
+
         print(f"✅ [ONLINE] logged in as {self.user.name} (id: {self.user_id})")
 
         now = time.monotonic()
@@ -180,16 +170,16 @@ class ChrmInstance(commands.Bot):
             self._ready_once = True
             return
 
-        # on_ready fires on every reconnect. Re-applying the dashboard RPC there would
+        # on_ready fires on every reconnect. Re-applying the saved RPC there would
         # overwrite a presence the user set by hand (.rpc, .spotify, .customstatus...),
-        # so only the first ready (or a free presence slot) takes the dashboard's version.
+        # so only the first ready (or a free presence slot) takes the saved version.
         first_ready = not self._ready_once
         self._ready_once = True
         if first_ready or not self.locked_presence:
             await self.apply_dashboard_rpc(self.config.data.get("settings", {}))
 
     async def _dashboard_assets(self, url, large_text=None):
-        """Turn a dashboard icon into (drawable assets, app id it was minted under).
+        """Turn a saved RPC icon into (drawable assets, app id it was minted under).
 
         A raw URL in the payload draws nothing, so it has to become an ``mp:`` key
         first: ``ActivityAssets`` handles CDN links, and any other host needs
@@ -313,42 +303,20 @@ class ChrmInstance(commands.Bot):
         await ctx.send(f"{error_emoji} error: {type(error).__name__}: {reason.lower()}")
 
 # ==========================================
-# 4. ENGINE SETUP & SYNC LOOP
+# 3. LOCAL CONTROL LOOP
 # ==========================================
-API_URL = os.environ.get("API_URL")
-ENGINE_SECRET = os.environ.get("ENGINE_SECRET")
-
-if API_URL:
-    _base = API_URL.rstrip("/")
-    BOTS_URL = _base if _base.endswith("/api/engine/bots") else f"{_base}/api/engine/bots"
-else:
-    BOTS_URL = None
-
 running_bots = {}
 login_cooldowns = {}
-_auth_warned_at = {}
 
-async def fetch_users_from_api():
-    if not BOTS_URL or not ENGINE_SECRET:
-        return None
-
-    headers = {"x-engine-secret": ENGINE_SECRET}
-
+async def fetch_local_users():
+    """Read the one local account from ``local.json``. Makes no network call."""
     try:
-        # One shared session for the whole engine (see core/api.py).
-        async with api.session().get(BOTS_URL, headers=headers) as resp:
-            if resp.status == 200:
-                return await resp.json()
-            if resp.status in (401, 403):
-                if time.time() - _auth_warned_at.get("t", 0) > 60:
-                    _auth_warned_at["t"] = time.time()
-                    print(f"🔑 [API AUTH] {BOTS_URL} rejected ENGINE_SECRET ({resp.status}).")
-            return None
-    except Exception as e:
-        print(f"🌐 [API ERROR] {BOTS_URL}: {type(e).__name__}: {e}")
-        return None
+        return local.users()
+    except Exception as e:  # noqa: BLE001 - the loop must keep running
+        print(f"💾 [LOCAL ERROR] {type(e).__name__}: {e}")
+        return []
 
-#: spread new logins so one restart does not send many IDENTIFYs at once
+#: spread logins so a restart does not burst many IDENTIFYs at once
 LOGIN_SPREAD = 8.0
 
 #: wait before a reconnect: doubles per failure, caps at five minutes
@@ -405,43 +373,22 @@ async def start_bot_for_user(user_data):
     try:
         await bot.start(token)
     except discord.LoginFailure:
-        print(f"❌ [LOGIN FAILED] Invalid token for {uid}. Cooldown 15m.")
+        print(f"❌ [LOGIN FAILED] Discord rejected the token for {uid}. Check DISCORD_TOKEN in .env. Cooldown 15m.")
         login_cooldowns[uid] = time.time() + LOGIN_FAILURE_COOLDOWN
     except Exception as e:
         print(f"❌ [LOGIN CRASHED] {uid}: {e}. Cooldown 10m.")
         login_cooldowns[uid] = time.time() + CRASH_COOLDOWN
     finally:
-        if uid in running_bots:
-            del running_bots[uid]
-            print(f"🧹 [CLEANUP] Removed instance for {uid}")
+        for key in {uid, getattr(bot, "user_id", uid)}:
+            if running_bots.get(key) is bot:
+                del running_bots[key]
+                print(f"🧹 [CLEANUP] Removed instance for {key}")
 
 async def sync_loop():
-    print("🤖 [SYNC] Starting memory-safe sync loop...")
-    api_errors = 0
+    print("🤖 [LOCAL] Starting local control loop...")
 
     while True:
         start_time = time.time()
-
-        # MEMORY WATCHDOG
-        process = psutil.Process(os.getpid())
-        ram_usage = process.memory_info().rss / 1024 / 1024 # In MB
-
-        if ram_usage > 460:
-            print(f"🚨 [CRITICAL] RAM USAGE AT {ram_usage:.1f}MB. Skipping sync to prevent crash.")
-            gc.collect()
-            await asyncio.sleep(15)
-            continue
-
-        users = await fetch_users_from_api()
-
-        if users is None:
-            api_errors += 1
-            if api_errors % 5 == 1:
-                print("⚠️ [API WARNING] API connection failed. Backing off...")
-            await asyncio.sleep(10)
-            continue
-
-        api_errors = 0
 
         # Clean up ghost instances
         for uid in list(running_bots.keys()):
@@ -449,12 +396,11 @@ async def sync_loop():
                 del running_bots[uid]
                 print(f"🧹 [CLEANUP] Detected closed instance for {uid}. Removed.")
 
-        gc.collect()
+        users = await fetch_local_users()
 
         for user in users:
             uid = user["discord_id"]
             is_active = user["is_active"]
-            settings = user["settings"]
 
             if not is_active:
                 if uid in running_bots:
@@ -465,22 +411,17 @@ async def sync_loop():
             if uid in login_cooldowns:
                 if time.time() < login_cooldowns[uid]:
                     continue
-                else:
-                    del login_cooldowns[uid]
+                del login_cooldowns[uid]
 
             if is_active and uid not in running_bots:
-                if ram_usage > 420:
-                    print(f"⚠️ [RAM LIMIT] Refusing to start {uid}. Not enough memory.")
-                    continue
-
-                print(f"🚀 [START] User {uid} is active. Launching...")
+                print(f"🚀 [START] Local account {uid}. Launching...")
                 asyncio.create_task(start_bot_for_user(user))
                 continue
 
             if is_active and uid in running_bots:
                 bot = running_bots[uid]
                 # update_from_dashboard returns True only when the blob actually
-                # changed, so this no longer re-applies every 3 seconds.
+                # changed, so this does not re-apply every 3 seconds.
                 if bot.config.update_from_dashboard(user):
                     bot.command_prefix = bot.config.get_prefixes()
                     if not is_quiet(bot):
@@ -491,12 +432,21 @@ async def sync_loop():
         await asyncio.sleep(sleep_time)
 
 # ==========================================
-# 5. RUN IT
+# 4. RUN IT
 # ==========================================
 async def main():
-    """Boot the engine: web server, shared session, sync loop."""
+    """Boot the local engine: check the token, create local.json, start the loop."""
     install_reconnect_pacing()
-    start_web_server()
+    if not local.token():
+        print(
+            "[LOCAL] No DISCORD_TOKEN found.\n"
+            "        Copy .env.example to .env, put your Discord account token after\n"
+            "        DISCORD_TOKEN=, then run `python main.py` again."
+        )
+        return
+
+    record = local.ensure()
+    print(f"💾 [LOCAL] data file {local.path()} · account {record.get('discord_id')}")
     try:
         await sync_loop()
     finally:
