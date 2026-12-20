@@ -12,21 +12,15 @@ A cog is a folder under ``plugins/`` that contains ``plugin.py``::
 ``plugins.config.plugin``, so ``.reload automation`` in ``plugins/general``
 keeps working and the package's ``__init__`` stays the single entry point.
 
-Framework cogs (``core/context.py``, ``core/client/helper.py``) are loaded explicitly by
-``core/chrm.py`` and are deliberately *not* discovered here: they are part of the
-framework, not of the plugin surface a user can reload.
+Framework cogs (``core/context.py``) are loaded explicitly by ``core/chrm.py``
+and are deliberately *not* discovered here: they are part of the framework, not
+of the plugin surface a user can reload.
 """
 import os
 
 PLUGINS_DIR = "plugins"
 
 #: cogs that live in the framework rather than in plugins/
-#:
-#: ``core.client.helper`` is deliberately not loaded: it is a slash-command bot
-#: (``app_commands``, ``discord.ui`` modals, ``Bot.tree``) and ``discord.py-self``
-#: 2.x ships none of those -- a user account cannot register application commands.
-#: Importing it therefore always raised ``ImportError: cannot import name
-#: 'app_commands' from 'discord'`` and left a [PLUGIN ERROR] line on every boot.
 FRAMEWORK_EXTENSIONS = ("core.context",)
 
 

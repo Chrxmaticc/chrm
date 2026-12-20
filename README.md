@@ -1,45 +1,90 @@
-# chrm
-a public software as a service site, offering a discord sb.
+# chrm (local branch)
 
-## music
+This branch, `chrm-local`, runs the whole selfbot on one computer. It has no
+dashboard, no hosted API, no database and no chrm account. The `main` branch is
+the hosted version and is not changed by this branch.
 
-`plugins/music` plays audio in a voice channel through [Lavalink](https://github.com/lavalink-devs/Lavalink).
-The account never decodes audio, it only forwards the voice state and the track
-commands, so `discord.py-self` does not need a local audio library.
-
-Before the first music command the bot sends a warning:
-
-> you sure u wanna use this? your mic needs to be on, you can use your own
-> lavalink, or use ours. also: streaming unlicensed or leaked music will get ya
-> banned from chrm.
-
-SoundCloud is the default and needs no key.
-
-The node must be on a host that keeps **UDP**. Render drops UDP, so a node on
-Render joins the channel with no audio, answers **500** and shows a warning icon.
-Railway, Fly.io and a VPS work.
-
-The node is set once, in `settings.music` of `config.json`:
-
-```json
-"music": { "uri": "http://eu15-free.falixserver.net:23382", "password": "chrmlavalink" }
-```
-
-`LAVALINK_URI` and `LAVALINK_PASSWORD` in the environment win over that block, so
-a host can point chrm at another node without touching the file. A link with no
-port gets **443** for https and **2333** for http. The bot reads the node's
-`/v4/info` and uses whatever sources that node runs.
+## Everything stays on this computer
 
 | file | what it holds |
 | --- | --- |
-| [docs/music.md](docs/music.md) | sources, keys, soundcloud through soundy, the error codes |
-| [docs/music-voice.md](docs/music-voice.md) | DAVE, REST, the warning icon, the 500, UDP |
+| `.env` | your Discord token and optional settings. Never commit it. |
+| `config.json` | starting defaults: prefix, delay, emojis, features |
+| `local.json` | settings, features and stats saved by commands. Made on first run. |
+| `lavalink/` | the local music node, made when you first use music |
 
-After a search with several results, the bot lists up to ten with numbers. Send the
-number (for example `2`) in the same channel to pick one; the list stays open for
-a minute. A number outside the list gets the range back.
+Nothing here talks to a chrm server. Your token only goes to Discord. Saved
+changes from commands (`.quiet`, `.setname`, `.reminder`, `.backup`, levels,
+wordle stats, automation flows and so on) are written to `local.json`, so they
+survive a restart. Delete `local.json` to start from fresh defaults.
 
-Commands: `.play`, `.vjoin`, `.pause`, `.resume`, `.skip`, `.stop`, `.seek`,
-`.remove`, `.clear`, `.shuffle`, `.move`, `.jump`, `.grab`, `.queue`, `.np`,
-`.volume`, `.loop`, `.leave`, `.services`, `.music`. (`.join` belongs to the
-party cog.)
+## Run it
+
+1. Install **Python 3.10 or newer**. For music, also install **Java 17 or newer**
+   and make sure `java` works in a terminal.
+2. Clone this branch and install the small dependency list:
+
+   ```bash
+   git clone -b chrm-local https://github.com/Chrxmaticc/chrm.git
+   cd chrm
+   python -m venv .venv
+   # Windows: .venv\Scripts\activate
+   # macOS / Linux: source .venv/bin/activate
+   pip install -r requirements.txt
+   ```
+
+3. Copy `.env.example` to `.env` and put your Discord account token after
+   `DISCORD_TOKEN=`:
+
+   ```env
+   DISCORD_TOKEN=your.token.here
+   ```
+
+   A user token is needed, not a bot token. Do not share it or commit `.env`.
+   The account id is read from the token. Set `DISCORD_ID=` if you want to
+   override it.
+
+4. Start it from the project folder:
+
+   ```bash
+   python main.py
+   ```
+
+5. Use commands in Discord with the prefix `.` (try `.help`). The account that
+   logs in can use `.restart`, `.reload` and `.sysinfo`. Stop it with Ctrl+C.
+
+## Music (local by default)
+
+SoundCloud is the default source and needs no key. There is no YouTube support
+anywhere. The first music command (`.play`) does this:
+
+- with no node configured, it downloads `Lavalink.jar` and the soundy plugin
+  into `lavalink/` (about 50 MB, once) and runs the node on `127.0.0.1`
+- if you set `LAVALINK_URI` and `LAVALINK_PASSWORD` in `.env`, it uses your
+  own Lavalink v4.2.0+ node instead
+- `MUSIC_LOCAL_NODE=0` forbids the automatic download and local node
+
+Deezer is optional: set `DEEZER_ARL` and `DEEZER_MASTER_KEY` in `.env`. Without
+those, music stays on SoundCloud. The bot warns before the first music command:
+
+> you sure u wanna use this? your mic needs to be on, you can either use your custom lavalink or use ours. also: streaming unlicensed or leaked music will get ya banned from chrm.
+
+## Good to know
+
+- Quiet mode is **on** by default: no automatic presence is sent on login or
+  reconnect. Commands you type still change presence. `.quiet on|off` toggles it.
+- The action guard is **on** by default at 10 actions a minute. `.ratelimit`
+  shows it and lets you change it.
+- `.backup` and `.restore` work as before, but they save into `local.json`
+  (or read a file/URL you give them); they no longer need a dashboard.
+- Other commands that use public internet services (weather, wiki, lyrics, AI
+  chat, fakeplay catalogue, song lookups, etc.) still call those public
+  services. They are features, not storage for chrm.
+- Level XP and stats live in `local.json` too.
+- If Discord rejects the token, the console says so and waits 15 minutes before
+  retrying. Fix `DISCORD_TOKEN` in `.env` and restart the program.
+
+## Docs
+
+The music notes are still in [docs/music.md](docs/music.md) and
+[docs/music-voice.md](docs/music-voice.md).

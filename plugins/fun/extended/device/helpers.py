@@ -13,7 +13,7 @@ the ``browser`` string onto a platform slot:
     anything else       -> web       (what this engine gets by default, because
                                       discord.py-self logs in with Chrome headers)
 
-So ``.device`` writes the choice to the dashboard and drops the connection. The next
+So ``.device`` saves the choice in local.json and drops the connection. The next
 login reads it back in ``setup_hook`` and rewrites the ``Headers`` object the
 websocket reads for ``op 2``, before the socket opens. It has to be a reconnect:
 a RESUME re-uses the session and never repeats the properties.
@@ -24,10 +24,6 @@ Slot list, for reference: https://docs.discord.com/developers/events/gateway-eve
 import base64
 import json
 
-import aiohttp
-from discord.ext import commands
-
-from api_base import BASE_API
 _PHONE = {"os": "Android", "browser": "Discord Android", "device": "Discord Android"}
 _HEADSET = {"os": "Android", "browser": "Discord VR", "device": "Meta Quest 3"}
 _PLAYSTATION = {"os": "Playstation", "browser": "Discord Embedded", "device": "PlayStation 5"}

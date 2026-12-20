@@ -3,11 +3,7 @@
     "prefix": ".",
     "delays_enabled": true,
     "delay_min": 1.5,
-    "delay_max": 4.5,
-    "music": {
-      "uri": "http://eu15-free.falixserver.net:23382",
-      "password": "chrmlavalink"
-    }
+    "delay_max": 4.5
   },
   "emojis": {
     "success": "✔️",

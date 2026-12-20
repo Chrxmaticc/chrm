@@ -1,25 +1,9 @@
-# core bot & web
+# chrm-local: everything runs on this computer.
 discord.py-self>=2.1.0
 aiohttp
-fastapi
-uvicorn
 python-dotenv
 psutil
-
-# database (neon)
-asyncpg
-sqlalchemy
-
-# security & encryption (crucial for user tokens)
 cryptography
-python-jose[cryptography] 
 
-# networking & auth (for discord oauth2)
-httpx
-
-# background tasks (for status rotators & schedulers)
-apscheduler
-
-# extras (ai & lyrics)
-openai
+# extras (lyrics)
 syncedlyrics

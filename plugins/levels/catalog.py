@@ -107,7 +107,7 @@ UNLOCKS = [
     Unlock("smallcaps", 2, "sᴍᴀʟʟ ᴄᴀᴘꜱ", _text("smallcaps", text.smallcaps)),
     Unlock("bubble", 2, "ⓑⓤⓑⓑⓛⓔ text", _text("bubble", text.bubble)),
     Unlock("leet", 2, "sp34k l1k3 th15", _text("leet", text.leet)),
-    Unlock("shuffle", 2, "shuffle the words around", _text("shuffle", text.shuffle)),
+    Unlock("wordmix", 2, "shuffle the words around", _text("wordmix", text.shuffle)),
     Unlock("binary", 2, "text as 8-bit binary", _text("binary", text.binary)),
     Unlock("morse", 2, "text as morse code", _text("morse", text.morse)),
     Unlock("upside", 2, "ʇxǝʇ uʍop ǝpᴉsdn", _text("upside", text.upside)),

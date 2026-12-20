@@ -24,7 +24,6 @@ cog, which is the natural place to arbitrate that: ``spotify`` holds a
 merge -- the guards that existed (``fakeplay.stopfakeplay`` unlocking the
 rotator, ``spotify._owns_presence``) are still the ones in force.
 """
-from api_base import BASE_API
 from discord.ext import commands
 
 from plugins.fun.extended import gamecatalog
@@ -80,8 +79,6 @@ class Fun(
         self.games_cache = None
         self.cache_url = GAME_CACHE_URL
         self.icon_cache = {}
-        # device
-        self.base_api = BASE_API
         # wordle / games / trivia / hangman: one live game per channel, keyed by id
         self.wordle_games = {}
         self.wordle_stats = {}
