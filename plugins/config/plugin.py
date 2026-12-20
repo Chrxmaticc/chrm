@@ -5,7 +5,7 @@ Sub-cogs (``extended/``):
     prefixes      ``.prefixes`` / ``.addprefix`` / ``.removeprefix`` / ``.resetprefix``
     delay         ``.toggledelay`` -- the ``human_delay`` range ``main.py`` applies
     ratelimit     ``.ratelimit`` -- hard cap on actions per minute, default on
-    owner         ``.restart`` / ``.reload`` / ``.sysinfo`` (hardcoded ``OWNER_ID``)
+    owner         ``.sysinfo`` (hardcoded ``OWNER_ID``)
     profile       ``.setavatar`` / ``.setbanner`` / ``.setname`` + rotation loop
     customize     ``.setbio`` / ``.setaccent`` / ``.setstatus`` / ``.setactivity`` /
                   ``.setnick`` / ``.setbrand`` / ``.settagline`` / ``.cardcolor``

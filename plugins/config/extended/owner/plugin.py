@@ -1,45 +1,13 @@
-import discord
-from discord.ext import commands
 import os
+
+from discord.ext import commands
 import psutil
 
-# Your Discord ID
-from .helpers import OWNER_ID, is_owner
+from .helpers import is_owner
 
 
 class OwnerMixin:
     """Commands for this sub-cog; assembled into the package cog."""
-    @commands.command()
-    @is_owner()
-    async def restart(self, ctx):
-        """force restarts your selfbot instance."""
-        await ctx.send(f"{self.bot.config.get_emoji('success')} restarting engine instance. see you in 30 seconds...")
-        # Closing the bot triggers the sync loop to reboot it
-        await self.bot.close()
-
-    @commands.command()
-    @is_owner()
-    async def reload(self, ctx, plugin: str):
-        """reloads (or first-loads) a plugin package. usage: .reload fun"""
-        name = f"plugins.{plugin}"
-        success = self.bot.config.get_emoji("success")
-        error = self.bot.config.get_emoji("error")
-        # A package whose import failed at startup is not "loaded", and
-        # reload_extension would only say so. Load it instead, so the real error
-        # (usually a missing module) is what gets reported.
-        action = "reload" if name in self.bot.extensions else "load"
-        try:
-            if action == "reload":
-                await self.bot.reload_extension(name)
-            else:
-                await self.bot.load_extension(name)
-        except Exception as e:
-            getattr(self.bot, "load_errors", {}).pop(name, None)
-            return await ctx.send(f"{error} failed to {action}: {type(e).__name__}: {e}")
-
-        getattr(self.bot, "load_errors", {}).pop(name, None)
-        await ctx.send(f"{success} {action}ed `plugins/{plugin}`")
-
     @commands.command()
     @is_owner()
     async def sysinfo(self, ctx):

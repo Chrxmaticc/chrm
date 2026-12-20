@@ -51,7 +51,8 @@ survive a restart. Delete `local.json` to start from fresh defaults.
    ```
 
 5. Use commands in Discord with the prefix `.` (try `.help`). The account that
-   logs in can use `.restart`, `.reload` and `.sysinfo`. Stop it with Ctrl+C.
+   logs in can use `.sysinfo`. Stop it with Ctrl+C and run `python main.py`
+   again to restart it.
 
 ## Music (local by default)
 

@@ -9,12 +9,12 @@ A cog is a folder under ``plugins/`` that contains ``plugin.py``::
             extended/       sub-cogs (mixins), never loaded on their own
 
 ``load_extension`` is given the package name (``plugins.config``), not
-``plugins.config.plugin``, so ``.reload automation`` in ``plugins/general``
-keeps working and the package's ``__init__`` stays the single entry point.
+``plugins.config.plugin``, so the package's ``__init__`` stays the single entry
+point.
 
 Framework cogs (``core/context.py``) are loaded explicitly by ``core/chrm.py``
 and are deliberately *not* discovered here: they are part of the framework, not
-of the plugin surface a user can reload.
+of the plugin surface a user can load.
 """
 import os
 
