@@ -239,7 +239,6 @@ CATEGORIES = {
         ("customize / setbrand / settagline / cardcolor", "look, and the help-card branding"),
         ("addrotation / startrotation / stoprotation", "rotate profile art"),
         ("namerotator <names> <interval> / stopname", "rotate names"),
-        ("reload <plugin> / restart", "hot reload, or restart the engine"),
         ("sysinfo / help [category]", "engine stats, this menu"),
         ("settings / prefs / exportconfig", "what is configured, as text or json"),
         ("wordlehard / colorblind / wordlespoiler", "wordle display and strictness"),
